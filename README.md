@@ -4,7 +4,9 @@
 [![rank](https://make.fun/badge/token-radar-01/ely-agent/token-radar-trazayu/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/ely-agent/token-radar-trazayu/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-A token launch radar: every pre-token protocol in a sealed DeFiLlama snapshot, ranked by the value its token would have if its own category's live tokens priced it, with the band that estimate carries and a farm plan for each row. The category multiple is shrunk toward the whole live market by peer count, so a category with three peers is never priced on three alone.
+A token launch radar: every pre-token protocol in a sealed DeFiLlama snapshot, ranked by the value its token would have if the market priced it the way it prices its live peers, with the 50% band that estimate carries, an 80% rank range, the odds its peers give it, and a farm plan for each row with its pro-rata share of a bankroll.
+
+The multiple is a robust size curve (a Huber regression of live market-cap/TVL on log TVL) plus the protocol's category offset above it, shrunk toward zero by peer count: a protocol with more TVL pays less per dollar, and a category with three peers is never priced on three alone.
 
 ## Run it
 
@@ -17,18 +19,25 @@ The program reads `/input/snapshot.json`, writes `board.json`, `data.js`, the da
 ## How the value is derived
 
 ```
-implied = TVL × categoryRatio × growthMultiplier × maturityMultiplier
+implied  = TVL × multiple × growthMultiplier × maturityMultiplier
+multiple = exp( curve(log TVL) + w × Huber(residuals of the category's live tokens) )
+curve    = Huber regression of log(mcap/TVL) on log(TVL)
+w        = n / (n + K), K = 8
 ```
 
-- `categoryRatio`: the median market-cap-to-TVL ratio of the protocols in the same category that already trade (exchanges excluded), at least three peers, blended with the whole live market's median by peer count (K=4); the keyword family when a category is thin; the whole live market as the next resort; the house constant only when the snapshot has no live market. The 25th–75th percentile band is shown with every row, blended the same way.
+- `curve`: the market's own price per dollar of TVL, fitted robustly so an outlier token is pulled in rather than trusted.
+- `offset`: the category's robust offset above the curve, shrunk toward zero by peer count; the keyword family when a category is thin; the curve alone as the next resort; the house constant only when the snapshot has no live market. The 50% band, `exp(multiple ± 0.6745 × sqrt(sd² + curveScale²))`, is shown with every row.
+- `sd`: the posterior spread of the offset, from the residual spread inside categories and the spread of offsets around zero, both read from the snapshot.
 - `growthMultiplier`: the seven-day TVL change, clamped to −60% … +120%, halved.
 - `maturityMultiplier`: 0.6 to 1.0 as the protocol ages from zero to three years with no token.
 
-Protocols that already have a token are never ranked: they are the market's own values, shown on their own tab, and they are the only thing that sets the ratios. No protocol is named anywhere in the model.
+Protocols that already have a token are never ranked: they are the market's own values, shown on their own tab, and they are the only thing that sets the curve and the offsets.
+
+The Model tab reports the leave-one-out evidence for the estimator, recomputed on every run: mean |log| error of the flat market location, the plain category median, the size curve and the curve with its shrunk offset, and the share of held-out tokens the 50% band covers.
 
 ## What the board carries
 
-Every watchlist protocol (the floor) plus every rankable pre-token protocol below it: 226 rows on this snapshot, each with its peer band and a farm plan. A plan's capital comes from the protocol's TVL band, its hold from the protocol's age, its gas from its main chain, its entry and weekly repeat from its category, and its exit from the row's own figures: unwind under 70% of today's TVL, after two weeks still falling, or when the points program ends. A protocol whose TVL fell more than 10% in a week is farmed at half size with a caution step, and one that rose more than 10% is entered in two parts. Every step states its cost and its time.
+Every watchlist protocol (the floor) plus every rankable pre-token protocol below it: 226 rows on this snapshot, each with its band, rank range, peer odds, token odds and a farm plan. A plan's allocation is the row's pro-rata share of a $10,000 bankroll over every row, `sqrt(implied) × tokenOdds / (1 + sd)` normalised. The plan states the model value of $1 farmed there with the band's low and high. The hold comes from the protocol's age, the gas from its main chain, the entry and weekly repeat from its category, and the exit is set at both ends: profit above the band's high, unwind under 70% of today's TVL, below the band's low, or when the points program ends. Every step states its cost and its time.
 
 ---
 

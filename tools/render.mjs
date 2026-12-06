@@ -35,7 +35,7 @@ mkdirSync(outDir, { recursive: true });
 // hand-in does not carry.
 const meta = JSON.parse(readFileSync(join(dir, 'data.js'), 'utf8').replace(/^window\.RADAR=/, '').replace(/;\s*$/, ''));
 const top = meta.rows[0];
-const detail = meta.rows.find((r) => r.slug !== top.slug && r.ratio_peers >= 3 && r.ratio_peers <= 6) ?? meta.rows.find((r) => r.slug !== top.slug) ?? top;
+const detail = meta.rows.find((r) => r.in_watchlist && r.ratio_peers >= 5 && r.ratio_peers <= 8 && r.allocation_pct > 1) ?? meta.rows.find((r) => r.in_watchlist && r.ratio_peers >= 3 && r.allocation_pct > 1) ?? meta.rows.find((r) => r.slug !== top.slug) ?? top;
 const catCount = new Map();
 for (const r of meta.rows) if (r.category) catCount.set(r.category, (catCount.get(r.category) ?? 0) + 1);
 const filterCat = [...catCount.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] ?? '';
@@ -44,8 +44,8 @@ const hash = (params) => {
   return `#${h}`;
 };
 const SHOTS = [
-  { name: '1-board.png', hash: hash({ s: top.slug }), what: `the board, ${top.name} selected` },
-  { name: '2-detail.png', hash: hash({ s: detail.slug }), what: `${detail.name}'s detail (${detail.ratio_peers} peers)`, scroll: true },
+  { name: '1-board.png', hash: hash({}), what: 'the board, rank order' },
+  { name: '2-detail.png', hash: hash({ v: 'detail', s: detail.slug }), what: `${detail.name}'s detail page (${detail.ratio_peers} peers, ${detail.allocation_pct}% allocation)` },
   { name: '3-filtered.png', hash: hash({ c: filterCat, o: 'value' }), what: `the board filtered to ${filterCat}, by value` },
 ];
 
@@ -157,10 +157,7 @@ for (const [index, shot] of SHOTS.entries()) {
   await send('Page.navigate', { url: `${origin}/dashboard/index.html?shot=${index}${shot.hash}` });
   await loaded;
   await evaluate('document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))');
-  if (shot.scroll) {
-    // Scroll the detail panel up to its sticky line, so the shot shows the whole panel a reader gets.
-    await evaluate('window.scrollTo(0, Math.max(0, document.querySelector(".detail").getBoundingClientRect().top + window.scrollY - 14)); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
-  }
+  await evaluate('window.scrollTo(0, 0); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
 
   const check = await evaluate(`(() => {
     const D = window.RADAR;
@@ -170,7 +167,7 @@ for (const [index, shot] of SHOTS.entries()) {
       rows: D && D.rows.length,
       board_size: D && D.board_size,
       visible_rows: document.querySelectorAll('#rows tr').length,
-      selected: document.querySelector('#detail h2') ? document.querySelector('#detail h2').textContent : null,
+      selected: document.querySelector('#view-detail h2') ? document.querySelector('#view-detail h2').textContent : null,
       count: document.querySelector('#count') ? document.querySelector('#count').textContent : null,
       overflow_x: document.documentElement.scrollWidth - window.innerWidth,
       head_box: (() => { const b = document.querySelector('.head'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)); })(),
@@ -178,8 +175,9 @@ for (const [index, shot] of SHOTS.entries()) {
       legend_box: (() => { const b = document.querySelector('.legend'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)); })(),
       row_h: (() => { const b = document.querySelector('#rows tr'); if (!b) return null; return Math.round(b.getBoundingClientRect().height); })(),
       board_box: (() => { const b = document.querySelector('.tablewrap'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)); })(),
-      detail_box: (() => { const b = document.querySelector('.detail'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)); })(),
-      detail_scroll: (() => { const b = document.querySelector('.detail'); return b ? [b.clientHeight, b.scrollHeight] : null; })(),
+      detail_box: (() => { const b = document.querySelector('#view-detail .dgrid'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)); })(),
+      detail_scroll: (() => { const b = document.querySelector('#view-detail'); return b ? [b.clientHeight, b.scrollHeight] : null; })(),
+      doc_h: document.documentElement.scrollHeight,
     };
   })()`);
 
@@ -220,7 +218,7 @@ for (const [index, shot] of SHOTS.entries()) {
   writeFileSync(join(outDir, shot.name), bytes);
   const png = { w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) };
   process.stdout.write(
-    `render: ${shot.name} ${png.w}x${png.h} ${bytes.length} bytes | ${shot.what} | title ok, as_of ${check.as_of}, ${check.rows} rows, ${check.visible_rows} in view, count "${check.count}", selected "${check.selected}", row ${check.row_h}px, detail scroll ${JSON.stringify(check.detail_scroll)} | audit ${JSON.stringify(audit.counts)}, min contrast ${audit.min_contrast}\n`,
+    `render: ${shot.name} ${png.w}x${png.h} ${bytes.length} bytes | ${shot.what} | title ok, as_of ${check.as_of}, ${check.rows} rows, ${check.visible_rows} in view, count "${check.count}", selected "${check.selected}", row ${check.row_h}px, detail scroll ${JSON.stringify(check.detail_scroll)}, page ${check.doc_h}px | audit ${JSON.stringify(audit.counts)}, min contrast ${audit.min_contrast}\n`,
   );
   if (audit.contrast.length) process.stdout.write(`  low contrast: ${JSON.stringify(audit.contrast.slice(0, 6))}\n`);
   if (audit.clipped.length) process.stdout.write(`  clipped: ${JSON.stringify(audit.clipped.slice(0, 6))}\n`);

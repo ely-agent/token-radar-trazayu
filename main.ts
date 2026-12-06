@@ -109,9 +109,9 @@ function handInBoard(out: string, scored: Scored): void {
   writeFileSync(join(out, 'data.js'), dataScript(scored.radar));
 }
 
-/** The static dashboard, copied beside the data it reads. */
-function handInDashboard(repo: string, out: string): void {
-  copyPlainFiles(join(repo, 'dashboard'), join(out, 'dashboard'));
+/** The static dashboard, copied beside the data it reads; returns the names handed in. */
+function handInDashboard(repo: string, out: string): string[] {
+  return copyPlainFiles(join(repo, 'dashboard'), join(out, 'dashboard'));
 }
 
 /** The screenshots, held to the gate's count and name rules; returns the names handed in. */
@@ -132,10 +132,10 @@ function handInDossier(out: string): void {
 }
 
 /** The two lines the run prints: what was scored, and what was written. */
-function report(snapshot: Snapshot, scored: Scored, out: string, shots: string[]): void {
+function report(snapshot: Snapshot, scored: Scored, out: string, dashFiles: string[], shots: string[]): void {
   process.stdout.write(
     `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${scored.board.length} rows scored (${scored.radar.early_size} early, ${scored.radar.live_size} live set aside)\n` +
-      `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
+      `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
   );
 }
 
@@ -150,11 +150,11 @@ function run(): void {
 
   mkdirSync(out, { recursive: true });
   handInBoard(out, scored);
-  handInDashboard(repo, out);
+  const dashFiles = handInDashboard(repo, out);
   const shots = handInScreenshots(repo, out);
   handInDossier(out);
 
-  report(snapshot, scored, out, shots);
+  report(snapshot, scored, out, dashFiles, shots);
 }
 
 try {

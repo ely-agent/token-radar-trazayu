@@ -12,15 +12,16 @@
     <div class="brand">
       <span class="pulse" aria-hidden="true"></span>
       <h1>Token launch radar</h1>
-      <span class="ver" id="ver">radar-2</span>
+      <span class="ver" id="ver">radar-4</span>
     </div>
-    <p class="sub">Every pre-token protocol in the sealed snapshot, ranked by what its launch would be worth, with the steps to farm each one. A protocol's token is not predicted: its value is the entry's claim.</p>
+    <p class="sub">Every pre-token protocol in the sealed snapshot, ranked by what its launch would be worth, with the band that value carries, the odds its peers give it, and the steps to farm it. A protocol's token is not predicted: its value is the entry's claim.</p>
     <div class="head-meta" id="head-meta"></div>
     <div class="stats" id="stats"></div>
   </header>
 
   <nav class="tabs" id="tabs">
     <button class="tab on" data-view="radar">Radar</button>
+    <button class="tab" data-view="detail" id="tab-detail" hidden>Protocol</button>
     <button class="tab" data-view="live">Already trading</button>
     <button class="tab" data-view="method">Model</button>
   </nav>
@@ -30,6 +31,12 @@
       <input id="q" type="search" placeholder="Search protocol, category or chain" autocomplete="off" aria-label="Search">
       <select id="f-cat" aria-label="Category"><option value="">All categories</option></select>
       <select id="f-chain" aria-label="Chain"><option value="">All chains</option></select>
+      <select id="f-conf" aria-label="Confidence">
+        <option value="">Any confidence</option>
+        <option value="tight">Tight band (sd ≤ 0.40)</option>
+        <option value="moderate">Moderate (0.40 – 0.60)</option>
+        <option value="wide">Wide (sd &gt; 0.60)</option>
+      </select>
       <label class="chk"><input type="checkbox" id="f-watch"> Watchlist only</label>
       <button id="reset" class="reset" type="button" title="Clear search, filters and sort">Reset</button>
       <select id="f-sort" aria-label="Sort">
@@ -39,43 +46,47 @@
         <option value="tvl">Sort: TVL</option>
         <option value="growth">Sort: 7d growth</option>
         <option value="age">Sort: age</option>
+        <option value="peers">Sort: live peers</option>
+        <option value="range">Sort: narrowest rank range</option>
+        <option value="alloc">Sort: farm allocation</option>
       </select>
       <span class="count" id="count"></span>
     </div>
 
     <div class="legend">
-      <b>Implied value</b> = TVL × the category's median market-cap/TVL among tokens already trading, blended toward the whole live market by peer count × 7-day growth × maturity.
-      The bar spans the category's 25th–75th percentile multiple; the small figure under each value is the multiple applied and its peer count.
+      <b>Implied value</b> = TVL × the category multiple × 7-day growth × maturity. The multiple is a robust <b>size curve</b> (Huber fit of live market-cap/TVL on log TVL) plus the category's <b>offset</b> above it, shrunk toward zero by peer count (K=8).
+      <b>Band</b> is the 50% interval, from the offset's posterior sd and the peers' own spread. <b>Range</b> under the rank is the 80% rank range over 160 seeded bootstrap draws. <b>Conf.</b> reads the offset's log sd.
     </div>
 
-    <div class="split">
-      <div class="tablewrap">
-        <table class="board">
-          <thead>
-            <tr>
-              <th class="num" data-sort="rank">#</th>
-              <th data-sort="name">Protocol</th>
-              <th>Chains</th>
-              <th class="num" data-sort="tvl">TVL</th>
-              <th class="num" data-sort="growth">7d</th>
-              <th class="num" data-sort="age">Age</th>
-              <th class="num" data-sort="value">Implied value</th>
-              <th class="num">Band</th>
-            </tr>
-          </thead>
-          <tbody id="rows"></tbody>
-        </table>
-        <div class="more" id="more-wrap"><button id="more">Show more</button></div>
-      </div>
-
-      <aside class="detail" id="detail">
-        <div class="empty">Select a protocol to read how its value is derived and how to farm it.</div>
-      </aside>
+    <div class="tablewrap">
+      <table class="board">
+        <thead>
+          <tr>
+            <th class="num" data-sort="rank">#</th>
+            <th data-sort="name">Protocol</th>
+            <th>Chains</th>
+            <th class="num" data-sort="tvl">TVL</th>
+            <th class="num" data-sort="growth">7d</th>
+            <th class="num" data-sort="age">Age</th>
+            <th class="num" data-sort="peers">Peers</th>
+            <th class="num" data-sort="value">Multiple</th>
+            <th>Band</th>
+            <th class="num" data-sort="value">Implied value</th>
+            <th class="num" data-sort="range">Conf.</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="more" id="more-wrap"><button id="more">Show more</button></div>
     </div>
   </section>
 
+  <section class="view" id="view-detail">
+    <div id="detail"></div>
+  </section>
+
   <section class="view" id="view-live">
-    <p class="lede">These protocols already have a token, so the board keeps them apart: a ranked row is never a traded asset. Their market cap against TVL is what sets each category's ratio, and each band is that category's own median blended with the whole market's by peer count, so a thin category is never priced on three tokens alone.</p>
+    <p class="lede">These protocols already have a token, so the board keeps them apart: a ranked row is never a traded asset. Their market cap against TVL is what sets each category's multiple, and each band is that category's Huber median blended with the whole market's by peer count, so a thin category is never priced on three tokens alone.</p>
     <div class="bands" id="bands"></div>
     <table class="board">
       <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Cap / TVL</th><th class="num">7d</th></tr></thead>

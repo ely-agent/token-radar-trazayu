@@ -1,9 +1,11 @@
 // The token radar's model: one snapshot of the protocol universe in, one ranked board out.
 //
-// radar-3: the value model reads each protocol's category band off the snapshot's own live tokens
-// (lib/comp.ts), shrinks a thin band toward the whole live market by peer count, so a lending protocol
-// is priced against lending tokens already trading and one with three peers is never priced on three
-// alone. The house constant is only the stated fallback where the snapshot has no live market at all.
+// radar-4: the value model reads each protocol's category band off the snapshot's own live tokens
+// (lib/comp.ts) as a Huber location of log(mcap/TVL), shrinks a thin band toward the whole live market
+// by peer count (K=8), and carries the posterior spread of that location: the 50% band, the confidence
+// word and an 80% rank range from seeded bootstrap draws. The house constant is only the stated
+// fallback where the snapshot has no live market at all. Each row's farm plan also states its pro-rata
+// share of a $1,000 bankroll, the model value of $1 farmed there, and both ends of its exit.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and may add
 // pre-token protocols below the watchlist floor: the early rows the radar exists to find. A protocol is
@@ -13,16 +15,17 @@
 //
 // Implied value follows only from the snapshot's own figures:
 //
-//   ratio      = the category's median mcap/TVL among live tokens, shrunk toward the live market's by peer count (lib/comp.ts)
+//   ratio      = exp( shrunk Huber location ) of the category's live log multiples (lib/comp.ts)
 //   growth     = clamp(change_7d, -60, 120) per cent
 //   growthMult = 1 + (growth / 100) x GROWTH_WEIGHT
 //   maturity   = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age_days unknown: 365)
 //   implied    = max(1, round(tvl_usd x ratio x growthMult x maturity))
+//   band       = the same product at exp(location +/- 0.6745 x posterior sd)
 //
 // The constants are the house model's, stated in the dashboard. Every ratio is read from the snapshot;
 // no protocol name is ever special-cased: the same function scores every row.
 
-import { compTable, compFor, SHRINK_PEERS, type CategoryComp, type CompResult } from './comp.ts';
+import { calibration, categoryKey, compTable, compFor, SHRINK_PEERS, type Calibration, type CategoryComp, type CompResult } from './comp.ts';
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -71,7 +74,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL: every rankable one, capped. */
 export const EARLY_ROWS = 400;
@@ -104,6 +107,18 @@ export interface BoardRow {
   implied_value_usd: number;
   implied_low_usd: number;
   implied_high_usd: number;
+  /** The rank's 80% range from the seeded bootstrap over the bands' posterior spreads. */
+  rank_low: number;
+  rank_high: number;
+  /** The share of the category's live peers above this row's multiple, and of its protocols that trade. */
+  odds_up: number;
+  odds_token: number;
+  /** This row's pro-rata share of a $1,000 farm bankroll, and the model's expected value of it. */
+  allocation_pct: number;
+  allocation_usd: number;
+  ev_usd: number;
+  ev_low_usd: number;
+  ev_high_usd: number;
   model: {
     base_multiple: number;
     ratio_used: number;
@@ -112,6 +127,11 @@ export interface BoardRow {
     ratio_raw: number;
     ratio_anchor: string | null;
     ratio_anchor_peers: number;
+    ratio_sd: number;
+    ratio_scale: number;
+    /** The size curve's multiple at this row's TVL, and the category's shrunk offset above it. */
+    size_curve: number;
+    category_offset: number;
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
@@ -135,12 +155,25 @@ export interface RadarRow {
   implied_value_usd: number;
   implied_low_usd: number;
   implied_high_usd: number;
+  rank_low: number;
+  rank_high: number;
   ratio_used: number;
   ratio_source: string;
   ratio_peers: number;
   ratio_raw: number;
   ratio_anchor: string | null;
   ratio_anchor_peers: number;
+  ratio_sd: number;
+  ratio_scale: number;
+  size_curve: number;
+  category_offset: number;
+  odds_up: number;
+  odds_token: number;
+  allocation_pct: number;
+  allocation_usd: number;
+  ev_usd: number;
+  ev_low_usd: number;
+  ev_high_usd: number;
   growth_multiplier: number;
   maturity_multiplier: number;
   in_watchlist: boolean;
@@ -175,6 +208,8 @@ export interface RadarData {
   comps: CategoryComp[];
   /** Peers of weight the market median keeps against a band's own reading. */
   shrink: number;
+  /** The leave-one-out evidence for the estimator, measured on this snapshot. */
+  calibration: Calibration;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -254,6 +289,111 @@ export interface BoardSummary {
   live_size: number;
 }
 
+/** The draws behind a rank range: fixed seed, so two runs of the same snapshot write the same range. */
+const RANK_DRAWS = 160;
+const RANK_SEED = 0x51ed270b;
+const RANK_LOW = 0.1;
+const RANK_HIGH = 0.9;
+
+/** A seeded standard normal: mulberry32 for the uniform, Box-Muller for the normal. */
+function seededNormal(seed: number): () => number {
+  let s = seed >>> 0;
+  const next = (): number => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return () => {
+    let u = 0;
+    let v = 0;
+    while (u === 0) u = next();
+    while (v === 0) v = next();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+}
+
+/** Each row's 80% rank range: the band's log multiple drawn at its posterior sd, one draw per band a run. */
+function rankRanges(scored: { p: SnapshotProtocol; implied: number; comp: CompResult }[]): Map<string, { low: number; high: number }> {
+  const gauss = seededNormal(RANK_SEED);
+  const sdOf = new Map<string, number>();
+  for (const s of scored) sdOf.set(s.comp.category ?? 'house-fallback', s.comp.sd);
+  const keys = [...sdOf.keys()].sort();
+  const logs = scored.map((s) => Math.log(Math.max(1, s.implied)));
+  const keyOf = scored.map((s) => s.comp.category ?? 'house-fallback');
+  const ranks = scored.map(() => [] as number[]);
+  const order = scored.map((_, i) => i);
+  const shifted = new Array<number>(scored.length);
+  for (let d = 0; d < RANK_DRAWS; d++) {
+    const shift = new Map<string, number>();
+    for (const k of keys) shift.set(k, (sdOf.get(k) as number) * gauss());
+    for (let i = 0; i < scored.length; i++) shifted[i] = logs[i]! + (shift.get(keyOf[i]!) as number);
+    order.sort((a, b) => shifted[b]! - shifted[a]! || a - b);
+    for (let r = 0; r < order.length; r++) ranks[order[r]!]!.push(r + 1);
+  }
+  const out = new Map<string, { low: number; high: number }>();
+  for (let i = 0; i < scored.length; i++) {
+    const sorted = ranks[i]!.sort((a, b) => a - b);
+    out.set(scored[i]!.p.slug, {
+      low: sorted[Math.floor(RANK_LOW * (RANK_DRAWS - 1))]!,
+      high: sorted[Math.ceil(RANK_HIGH * (RANK_DRAWS - 1))]!,
+    });
+  }
+  return out;
+}
+
+/** The share of each category's protocols that already record a token, Laplace-smoothed; the market's share for a new one. */
+function tokenOdds(snapshot: Snapshot): (p: SnapshotProtocol) => number {
+  const live = new Map<string, number>();
+  const pre = new Map<string, number>();
+  let liveAll = 0;
+  let preAll = 0;
+  for (const p of snapshot.protocols) {
+    const k = categoryKey(p);
+    if (isPreToken(p)) {
+      pre.set(k, (pre.get(k) ?? 0) + 1);
+      preAll++;
+    } else {
+      live.set(k, (live.get(k) ?? 0) + 1);
+      liveAll++;
+    }
+  }
+  const fallback = (liveAll + 0.5) / (liveAll + preAll + 1);
+  const odds = new Map<string, number>();
+  for (const k of new Set([...live.keys(), ...pre.keys()])) {
+    const l = live.get(k) ?? 0;
+    const n = pre.get(k) ?? 0;
+    odds.set(k, (l + 0.5) / (l + n + 1));
+  }
+  return (p) => odds.get(categoryKey(p)) ?? fallback;
+}
+
+/** The board's rows a farm bankroll is split over: every row, so no row is special-cased. */
+const ALLOC_BANKROLL = 10000;
+
+/** Fill each row's pro-rata allocation and the model value of it: weight = sqrt(implied) x token odds / (1 + band sd). */
+function allocate(rows: BoardRow[]): void {
+  const pool = rows;
+  const weights = pool.map((r) => Math.sqrt(r.implied_value_usd) * r.odds_token / (1 + r.model.ratio_sd));
+  const total = weights.reduce((a, b) => a + b, 0);
+  const pcts = pool.map((_, i) => Math.round(((weights[i]! / total) * 100) * 100) / 100);
+  // The printed shares sum to exactly 100.00: the rounding residual goes to the largest.
+  const biggest = pcts.indexOf(Math.max(...pcts));
+  pcts[biggest] = Math.round((pcts[biggest]! + 100 - pcts.reduce((a, b) => a + b, 0)) * 100) / 100;
+  for (let i = 0; i < pool.length; i++) {
+    const row = pool[i]!;
+    const pct = pcts[i]!;
+    const usd = Math.round((pct / 100) * ALLOC_BANKROLL);
+    const multiple = row.implied_value_usd / row.tvl_usd;
+    row.allocation_pct = pct;
+    row.allocation_usd = usd;
+    row.ev_usd = Math.round(usd * multiple * row.odds_token * 100) / 100;
+    row.ev_low_usd = Math.round(usd * (row.implied_low_usd / row.tvl_usd) * row.odds_token * 100) / 100;
+    row.ev_high_usd = Math.round(usd * (row.implied_high_usd / row.tvl_usd) * row.odds_token * 100) / 100;
+  }
+}
+
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const index = bySlug(snapshot.protocols);
@@ -279,38 +419,78 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     return { p, implied, low, high, growthPct, growthMult, maturityMult, age, comp };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
-  return scored.map((s, i) => ({
-    rank: i + 1,
-    slug: s.p.slug,
-    name: s.p.name,
-    category: s.p.category,
-    chains: s.p.chains,
-    tvl_usd: s.p.tvl_usd,
-    change_7d: s.p.change_7d,
-    mcap_usd: s.p.mcap_usd,
-    listed_at: s.p.listed_at,
-    gecko_id: s.p.gecko_id,
-    symbol: s.p.symbol,
-    token_status: 'pre-token',
-    age_days: s.age,
-    implied_value_usd: s.implied,
-    implied_low_usd: s.low,
-    implied_high_usd: s.high,
-    model: {
-      base_multiple: model.base_multiple,
-      ratio_used: round4(s.comp.ratio),
-      ratio_source: s.comp.category ?? 'house-fallback',
-      ratio_peers: s.comp.peers,
-      ratio_raw: round4(s.comp.raw),
-      ratio_anchor: s.comp.anchor,
-      ratio_anchor_peers: s.comp.anchor_peers,
-      growth_pct: s.growthPct,
-      growth_multiplier: round4(s.growthMult),
-      maturity_multiplier: round4(s.maturityMult),
+
+  const ranges = rankRanges(scored);
+  const oddsOf = tokenOdds(snapshot);
+  const rows: BoardRow[] = scored.map((s, i) => {
+    const range = ranges.get(s.p.slug)!;
+    return {
+      rank: i + 1,
+      slug: s.p.slug,
+      name: s.p.name,
+      category: s.p.category,
+      chains: s.p.chains,
+      tvl_usd: s.p.tvl_usd,
+      change_7d: s.p.change_7d,
+      mcap_usd: s.p.mcap_usd,
+      listed_at: s.p.listed_at,
+      gecko_id: s.p.gecko_id,
+      symbol: s.p.symbol,
+      token_status: 'pre-token',
       age_days: s.age,
-    },
-    farm_steps: farmSteps(s.p, s.age, s.implied, s.low, s.high).map(stepText),
-  }));
+      implied_value_usd: s.implied,
+      implied_low_usd: s.low,
+      implied_high_usd: s.high,
+      rank_low: range.low,
+      rank_high: range.high,
+      odds_up: Math.round(s.comp.odds_up * 100) / 100,
+      odds_token: Math.round(oddsOf(s.p) * 100) / 100,
+      allocation_pct: 0,
+      allocation_usd: 0,
+      ev_usd: 0,
+      ev_low_usd: 0,
+      ev_high_usd: 0,
+      model: {
+        base_multiple: model.base_multiple,
+        ratio_used: round4(s.comp.ratio),
+        ratio_source: s.comp.category ?? 'house-fallback',
+        ratio_peers: s.comp.peers,
+        ratio_raw: round4(s.comp.raw),
+        ratio_anchor: s.comp.anchor,
+        ratio_anchor_peers: s.comp.anchor_peers,
+        ratio_sd: round4(s.comp.sd),
+        ratio_scale: round4(s.comp.scale),
+        size_curve: round4(s.comp.curve),
+        category_offset: round4(s.comp.offset),
+        growth_pct: s.growthPct,
+        growth_multiplier: round4(s.growthMult),
+        maturity_multiplier: round4(s.maturityMult),
+        age_days: s.age,
+      },
+      farm_steps: [],
+    };
+  });
+  allocate(rows);
+  for (const row of rows) {
+    row.farm_steps = farmSteps(index.get(row.slug)!, row.age_days, row.implied_value_usd, row.implied_low_usd, row.implied_high_usd, {
+      rank: row.rank,
+      rankLow: row.rank_low,
+      rankHigh: row.rank_high,
+      allocationPct: row.allocation_pct,
+      allocationUsd: row.allocation_usd,
+      evUsd: row.ev_usd,
+      evLowUsd: row.ev_low_usd,
+      evHighUsd: row.ev_high_usd,
+      oddsUp: row.odds_up,
+      oddsToken: row.odds_token,
+      peers: row.model.ratio_peers,
+      ratioSd: row.model.ratio_sd,
+      multiple: row.implied_value_usd / row.tvl_usd,
+      multipleLow: row.implied_low_usd / row.tvl_usd,
+      multipleHigh: row.implied_high_usd / row.tvl_usd,
+    }).map(stepText);
+  }
+  return rows;
 }
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
@@ -420,22 +600,44 @@ function growthText(change: number | null): string {
   return `7d ${change > 0 ? '+' : ''}${change.toFixed(1)}%`;
 }
 
+/** The row's own figures a farm plan states: its place, its range, its share and the band it came from. */
+export interface FarmContext {
+  rank: number;
+  rankLow: number;
+  rankHigh: number;
+  allocationPct: number;
+  allocationUsd: number;
+  evUsd: number;
+  evLowUsd: number;
+  evHighUsd: number;
+  oddsUp: number;
+  oddsToken: number;
+  peers: number;
+  ratioSd: number;
+  /** The row's multiple and its band's edges, so a plan can state value per dollar without rounding loss. */
+  multiple: number;
+  multipleLow: number;
+  multipleHigh: number;
+}
+
 /**
  * A protocol's farm plan: steps, each an action with a cost and a time. The plan is derived from the
  * protocol's own record (category, chains, TVL, age, seven-day change) and the value the model gives it,
  * never from a hand-written list of names. A position is sized to the protocol's TVL, held longer when the
- * protocol is young, and halved when its TVL is falling fast; entry, weekly repeat, hold and exit each
- * name the row's own figures.
+ * protocol is young, and halved when its TVL is falling fast; the allocation is the row's pro-rata share
+ * of a $1,000 bankroll, and entry, weekly repeat, hold and exit each name the row's own figures.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null, implied: number, low: number, high: number): FarmStep[] {
+export function farmSteps(p: SnapshotProtocol, age: number | null, implied: number, low: number, high: number, ctx: FarmContext): FarmStep[] {
   const chain = chainOf(p);
   const gas = gasFor(chain);
-  const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const falling = p.change_7d !== null && p.change_7d < -10;
   const rising = p.change_7d !== null && p.change_7d > 10;
-  const size = falling ? Math.max(25, Math.round(capital / 2)) : capital;
+  const base = ctx.allocationUsd > 0 ? ctx.allocationUsd : capitalFor(p);
+  const size = falling ? Math.max(10, Math.round(base / 2)) : base;
   const stopTvl = shortUsd(Math.round(p.tvl_usd * 0.7));
+  const peerPct = Math.round(ctx.oddsUp * 100);
+  const tokenPct = Math.round(ctx.oddsToken * 100);
   const steps: FarmStep[] = [
     {
       text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
@@ -443,10 +645,19 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, implied: numb
       time: '5 minutes',
     },
     {
-      text: `${actionFor(p, size, chain)} The model values this row at ${shortUsd(implied)} implied (${shortUsd(low)} to ${shortUsd(high)}).`,
+      text: `${actionFor(p, size, chain)} The model values this row at ${shortUsd(implied)} (band ${shortUsd(low)} to ${shortUsd(high)}), rank ${ctx.rank} with an 80% range of ${ctx.rankLow} to ${ctx.rankHigh}.`,
       cost: `$${size} of capital and ${gas} of gas`,
       time: '15 minutes to set up',
     },
+  ];
+  if (ctx.allocationPct > 0 && ctx.allocationUsd > 0) {
+    steps.push({
+      text: `Allocate ${ctx.allocationPct}% of a $10,000 farm bankroll ($${ctx.allocationUsd}) here: pro-rata to the square root of the row's implied value times this category's token odds (${tokenPct}% of its protocols already trade), discounted by the band's ${ctx.ratioSd.toFixed(2)} log sd, across every row. The model values $1 farmed at $${(ctx.multiple * ctx.oddsToken).toFixed(3)} (band $${(ctx.multipleLow * ctx.oddsToken).toFixed(3)} to $${(ctx.multipleHigh * ctx.oddsToken).toFixed(3)}).`,
+      cost: `$${ctx.allocationUsd} of the bankroll`,
+      time: '5 minutes to size',
+    });
+  }
+  steps.push(
     {
       text: weeklyFor(p, chain),
       cost: `${gas} of gas a week`,
@@ -458,16 +669,16 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, implied: numb
       time: `${hold} days`,
     },
     {
-      text: `Watch ${p.name}'s official site and social account for a points or token announcement: ${shortUsd(p.tvl_usd)} of TVL, ${growthText(p.change_7d)}, ${ageText(age)} with no token on record.`,
+      text: `Watch ${p.name}'s official site and social account for a points or token announcement: ${shortUsd(p.tvl_usd)} of TVL, ${growthText(p.change_7d)}, ${ageText(age)} with no token on record. ${ctx.peers} live peers set its band, and ${peerPct}% of them trade above this row's multiple.`,
       cost: 'free to watch, and never share a seed phrase',
       time: '10 minutes a week',
     },
     {
-      text: `Set the exit before you enter: unwind if TVL falls under ${stopTvl} (30% below today's ${shortUsd(p.tvl_usd)}), if the 7d change stays under -10% for two weeks, or if the points program ends.`,
-      cost: `no extra capital; a few ${gas} transactions to unwind`,
+      text: `Set both ends before you enter: take profit if the implied value holds above ${shortUsd(high)} for two snapshots, and unwind if TVL falls under ${stopTvl} (30% below today's ${shortUsd(p.tvl_usd)}), if the implied value closes under ${shortUsd(low)} (the band's low), or if the points program ends.`,
+      cost: `no extra capital; ${gas} of gas to unwind`,
       time: '5 minutes to set, 10 minutes a week to check',
     },
-  ];
+  );
   if (falling) {
     steps.push({
       text: `TVL is down ${Math.abs(p.change_7d!).toFixed(1)}% in seven days: keep the position at $${size} until it stabilizes, and do not add on the way down.`,
@@ -529,12 +740,25 @@ export function radarRow(row: BoardRow, inWatchlist: boolean): RadarRow {
     implied_value_usd: row.implied_value_usd,
     implied_low_usd: row.implied_low_usd,
     implied_high_usd: row.implied_high_usd,
+    rank_low: row.rank_low,
+    rank_high: row.rank_high,
     ratio_used: row.model.ratio_used,
     ratio_source: row.model.ratio_source,
     ratio_peers: row.model.ratio_peers,
     ratio_raw: row.model.ratio_raw,
     ratio_anchor: row.model.ratio_anchor,
     ratio_anchor_peers: row.model.ratio_anchor_peers,
+    ratio_sd: row.model.ratio_sd,
+    ratio_scale: row.model.ratio_scale,
+    size_curve: row.model.size_curve,
+    category_offset: row.model.category_offset,
+    odds_up: row.odds_up,
+    odds_token: row.odds_token,
+    allocation_pct: row.allocation_pct,
+    allocation_usd: row.allocation_usd,
+    ev_usd: row.ev_usd,
+    ev_low_usd: row.ev_low_usd,
+    ev_high_usd: row.ev_high_usd,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     in_watchlist: inWatchlist,
@@ -564,6 +788,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     live,
     comps: comps.sort((a, b) => b.peers - a.peers),
     shrink: SHRINK_PEERS,
+    calibration: calibration(snapshot, table.prior),
   };
   return { board, radar };
 }
