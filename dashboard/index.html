@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token launch radar: pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <header class="head">
+    <div class="brand">
+      <span class="pulse" aria-hidden="true"></span>
+      <h1>Token launch radar</h1>
+      <span class="ver" id="ver">radar-2</span>
+    </div>
+    <p class="sub">Every pre-token protocol in the sealed snapshot, ranked by what its launch would be worth, with the steps to farm each one. A protocol's token is not predicted: its value is the entry's claim.</p>
+    <div class="head-meta" id="head-meta"></div>
+    <div class="stats" id="stats"></div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab on" data-view="radar">Radar</button>
+    <button class="tab" data-view="live">Already trading</button>
+    <button class="tab" data-view="method">Model</button>
+  </nav>
+
+  <section class="view on" id="view-radar">
+    <div class="toolbar">
+      <input id="q" type="search" placeholder="Search protocol, category or chain" autocomplete="off" aria-label="Search">
+      <select id="f-cat" aria-label="Category"><option value="">All categories</option></select>
+      <select id="f-chain" aria-label="Chain"><option value="">All chains</option></select>
+      <label class="chk"><input type="checkbox" id="f-watch"> Watchlist only</label>
+      <select id="f-sort" aria-label="Sort">
+        <option value="rank">Sort: rank</option>
+        <option value="name">Sort: name</option>
+        <option value="value">Sort: implied value</option>
+        <option value="tvl">Sort: TVL</option>
+        <option value="growth">Sort: 7d growth</option>
+        <option value="age">Sort: age</option>
+      </select>
+      <span class="count" id="count"></span>
+    </div>
+
+    <div class="legend">
+      <b>Implied value</b> = TVL × the category's median market-cap/TVL among tokens already trading × 7-day growth × maturity.
+      The bar spans the category's 25th–75th percentile multiple; the small figure under each value is the multiple applied and its peer count.
+    </div>
+
+    <div class="split">
+      <div class="tablewrap">
+        <table class="board">
+          <thead>
+            <tr>
+              <th class="num" data-sort="rank">#</th>
+              <th data-sort="name">Protocol</th>
+              <th>Chains</th>
+              <th class="num" data-sort="tvl">TVL</th>
+              <th class="num" data-sort="growth">7d</th>
+              <th class="num" data-sort="age">Age</th>
+              <th class="num" data-sort="value">Implied value</th>
+              <th class="num">Band</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="more" id="more-wrap"><button id="more">Show more</button></div>
+      </div>
+
+      <aside class="detail" id="detail">
+        <div class="empty">Select a protocol to read how its value is derived and how to farm it.</div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="view" id="view-live">
+    <p class="lede">These protocols already have a token, so the board keeps them apart: a ranked row is never a traded asset. Their market cap against TVL is what sets each category's ratio.</p>
+    <div class="bands" id="bands"></div>
+    <table class="board">
+      <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Cap / TVL</th><th class="num">7d</th></tr></thead>
+      <tbody id="live-rows"></tbody>
+    </table>
+  </section>
+
+  <section class="view" id="view-method">
+    <div class="method" id="method"></div>
+  </section>
+
+  <footer class="foot" id="foot"></footer>
+</div>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
