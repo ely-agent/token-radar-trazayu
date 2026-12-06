@@ -1,61 +1,95 @@
 // A working token-radar-01 entry (Node 22, standard library only).
 //
-// The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the model in lib/model.ts, writes the ranked board to /output/board.json, and
-// copies this repository's dashboard/ and screenshots/ to /output. Last, it writes /output/dossier.json,
-// the summary the judge reads, with the vendored make.fun library.
+// The run is three stages, each in its own function below:
+//
+//   load     read the sealed snapshot from /input/snapshot.json (or --input <file|directory>) and parse it
+//   score    rank every pre-token protocol with the model in lib/model.ts, then hold the board to the gate
+//   hand in  write board.json, data.js, dashboard/, screenshots/ and, last, the dossier.json the judge reads
 //
 // The dashboard is a static page, no framework and no network: dashboard/index.html, dashboard/app.css
-// and dashboard/app.js read /output/data.js, which this program writes from the same board. A starting
-// point, not a winner: it covers the watchlist, states the model and gives every protocol a farm plan.
-// Change the model, the page or the plan; keep the gate's shape.
+// and dashboard/app.js read data.js, which the hand-in writes from the same board. A starting point, not
+// a winner: it covers the watchlist, states the model and gives every protocol a farm plan.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+//
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
+//
+// A refused run writes one line to stderr and leaves with a non-zero code: 2 for a bad argument or a
+// missing snapshot, 1 for a board or a hand-in the gate refuses.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
+import { boardIssue, buildRadar, dataScript, parseSnapshot, SnapshotError, type BoardRow, type RadarData, type Snapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
-
-const here = fileURLToPath(new URL('.', import.meta.url));
 
 /** The scorer's own caps (reference/gate.json): the text cap shapes the bytes, the rest refuse. */
 const TEXT_MAX_BYTES = 65_536;
 const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
+const DASHBOARD_CAPS = { max_files: 400, max_bytes: 4_194_304 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+const MIN_SCREENSHOTS = 3;
+const EXIT_USAGE = 2;
+const EXIT_REFUSED = 1;
 
-/** --name <value> out of the arguments, or the fallback. */
-function arg(name: string, fallback: string): string {
-  const at = process.argv.indexOf(`--${name}`);
-  if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;
-  const withEquals = process.argv.find((a) => a.startsWith(`--${name}=`));
-  return withEquals === undefined ? fallback : withEquals.slice(name.length + 3);
+/** The scored snapshot: the ranked board and the dashboard's dataset. */
+interface Scored {
+  board: BoardRow[];
+  radar: RadarData;
 }
 
-const inputArg = arg('input', '/input');
-const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
-if (!existsSync(inputFile)) {
-  process.stderr.write(`token radar: no snapshot at ${inputFile}: pass --input <snapshot.json|directory> or mount the sealed /input\n`);
-  process.exit(2);
-}
-const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
-
-const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
-const { board, radar } = buildRadar(snapshot);
-const issue = boardIssue(board, snapshot);
-if (issue !== null) {
-  process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
-  process.exit(1);
+/** Write one reason to stderr and leave: the gate reads the exit code, the person reads the line. */
+function refuse(code: number, reason: string): never {
+  process.stderr.write(`token radar: ${reason}\n`);
+  process.exit(code);
 }
 
-mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-writeFileSync(join(out, 'data.js'), dataScript(radar));
+/** --name <value> or --name=<value> out of the arguments, else the fallback. */
+function optionValue(name: string, fallback: string): string {
+  const argv = process.argv;
+  const at = argv.indexOf(`--${name}`);
+  if (at >= 0 && at + 1 < argv.length) return argv[at + 1]!;
+  const inline = argv.find((token) => token.startsWith(`--${name}=`));
+  return inline === undefined ? fallback : inline.slice(name.length + 3);
+}
 
-/** Copy one directory's regular files into `to`, skipping names that start with a dot. */
-function copyFiles(from: string, to: string): string[] {
+/** The snapshot file a --input value names: a .json file itself, else snapshot.json inside the directory. */
+function snapshotPath(input: string): string {
+  return input.endsWith('.json') ? input : join(input, 'snapshot.json');
+}
+
+/** The snapshot file, or a usage error naming what to pass instead. */
+function requireSnapshotPath(input: string): string {
+  const file = snapshotPath(input);
+  if (!existsSync(file)) refuse(EXIT_USAGE, `no snapshot at ${file}: pass --input <snapshot.json|directory> or mount the sealed /input`);
+  return file;
+}
+
+/** Where the hand-in goes: --output, else MAKEFUN_OUTPUT_DIR, else the grader's /output. */
+function outputPath(): string {
+  return optionValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+}
+
+/** The repository root, from this file's own URL. */
+function repositoryRoot(): string {
+  return fileURLToPath(new URL('.', import.meta.url));
+}
+
+/** The snapshot out of the file's text; parseSnapshot refuses anything else. */
+function loadSnapshot(file: string): Snapshot {
+  return parseSnapshot(readFileSync(file, 'utf8'));
+}
+
+/** The board and the dashboard's dataset, refused when the board is not one the gate takes. */
+function scoreSnapshot(snapshot: Snapshot): Scored {
+  const { board, radar } = buildRadar(snapshot);
+  const issue = boardIssue(board, snapshot);
+  if (issue !== null) refuse(EXIT_REFUSED, `the model wrote a board the gate refuses: ${issue}`);
+  return { board, radar };
+}
+
+/** Copy one directory's plain files into `to`, skipping dot names and anything that is not a file. */
+function copyPlainFiles(from: string, to: string): string[] {
   if (!existsSync(from)) return [];
   mkdirSync(to, { recursive: true });
   const copied: string[] = [];
@@ -69,23 +103,63 @@ function copyFiles(from: string, to: string): string[] {
   return copied;
 }
 
-copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
-const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
-if (shots.length < 3) {
-  process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
-  process.exit(1);
+/** The board and the dashboard's data, as the two files the page and the gate read. */
+function handInBoard(out: string, scored: Scored): void {
+  writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: scored.board })}\n`);
+  writeFileSync(join(out, 'data.js'), dataScript(scored.radar));
 }
-for (const name of shots) {
-  if (!IMAGE_NAME.test(name)) {
-    process.stderr.write(`token radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`);
-    process.exit(1);
+
+/** The static dashboard, copied beside the data it reads. */
+function handInDashboard(repo: string, out: string): void {
+  copyPlainFiles(join(repo, 'dashboard'), join(out, 'dashboard'));
+}
+
+/** The screenshots, held to the gate's count and name rules; returns the names handed in. */
+function handInScreenshots(repo: string, out: string): string[] {
+  const names = copyPlainFiles(join(repo, 'screenshots'), join(out, 'screenshots'));
+  if (names.length < MIN_SCREENSHOTS) {
+    refuse(EXIT_REFUSED, `screenshots/ holds ${names.length} image${names.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view`);
   }
+  for (const name of names) {
+    if (!IMAGE_NAME.test(name)) refuse(EXIT_REFUSED, `screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters`);
+  }
+  return names;
 }
 
-// The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
-writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
+/** The dossier last: the scorer rebuilds it from this hand-in and compares bytes. */
+function handInDossier(out: string): void {
+  writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: DASHBOARD_CAPS }));
+}
 
-process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
-);
+/** The two lines the run prints: what was scored, and what was written. */
+function report(snapshot: Snapshot, scored: Scored, out: string, shots: string[]): void {
+  process.stdout.write(
+    `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${scored.board.length} rows scored (${scored.radar.early_size} early, ${scored.radar.live_size} live set aside)\n` +
+      `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
+  );
+}
+
+/** The whole run: arguments in, hand-in out. */
+function run(): void {
+  const inputFile = requireSnapshotPath(optionValue('input', '/input'));
+  const out = outputPath();
+  const repo = repositoryRoot();
+
+  const snapshot = loadSnapshot(inputFile);
+  const scored = scoreSnapshot(snapshot);
+
+  mkdirSync(out, { recursive: true });
+  handInBoard(out, scored);
+  handInDashboard(repo, out);
+  const shots = handInScreenshots(repo, out);
+  handInDossier(out);
+
+  report(snapshot, scored, out, shots);
+}
+
+try {
+  run();
+} catch (error) {
+  if (error instanceof SnapshotError) refuse(EXIT_REFUSED, error.message);
+  throw error;
+}
