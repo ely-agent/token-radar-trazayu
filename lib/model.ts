@@ -1,8 +1,9 @@
 // The token radar's model: one snapshot of the protocol universe in, one ranked board out.
 //
-// radar-2: the value model reads each protocol's category band off the snapshot's own live tokens
-// (lib/comp.ts), so a lending protocol is priced against lending tokens already trading and the house
-// constant is only the stated fallback where a category has fewer than three live peers.
+// radar-3: the value model reads each protocol's category band off the snapshot's own live tokens
+// (lib/comp.ts), shrinks a thin band toward the whole live market by peer count, so a lending protocol
+// is priced against lending tokens already trading and one with three peers is never priced on three
+// alone. The house constant is only the stated fallback where the snapshot has no live market at all.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and may add
 // pre-token protocols below the watchlist floor: the early rows the radar exists to find. A protocol is
@@ -12,16 +13,16 @@
 //
 // Implied value follows only from the snapshot's own figures:
 //
-//   base       = tvl_usd x BASE_MULTIPLE
+//   ratio      = the category's median mcap/TVL among live tokens, shrunk toward the live market's by peer count (lib/comp.ts)
 //   growth     = clamp(change_7d, -60, 120) per cent
 //   growthMult = 1 + (growth / 100) x GROWTH_WEIGHT
 //   maturity   = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age_days unknown: 365)
-//   implied    = max(1, round(base x growthMult x maturity))
+//   implied    = max(1, round(tvl_usd x ratio x growthMult x maturity))
 //
-// The constants are the house model's, stated in the dashboard and changeable in the model sandbox. No
-// protocol name is ever special-cased: the same function scores every row.
+// The constants are the house model's, stated in the dashboard. Every ratio is read from the snapshot;
+// no protocol name is ever special-cased: the same function scores every row.
 
-import { compTable, compFor, type CategoryComp, type CompResult } from './comp.ts';
+import { compTable, compFor, SHRINK_PEERS, type CategoryComp, type CompResult } from './comp.ts';
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -70,7 +71,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL: every rankable one, capped. */
 export const EARLY_ROWS = 400;
@@ -108,6 +109,9 @@ export interface BoardRow {
     ratio_used: number;
     ratio_source: string;
     ratio_peers: number;
+    ratio_raw: number;
+    ratio_anchor: string | null;
+    ratio_anchor_peers: number;
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
@@ -134,6 +138,9 @@ export interface RadarRow {
   ratio_used: number;
   ratio_source: string;
   ratio_peers: number;
+  ratio_raw: number;
+  ratio_anchor: string | null;
+  ratio_anchor_peers: number;
   growth_multiplier: number;
   maturity_multiplier: number;
   in_watchlist: boolean;
@@ -166,6 +173,8 @@ export interface RadarData {
   rows: RadarRow[];
   live: LiveRow[];
   comps: CategoryComp[];
+  /** Peers of weight the market median keeps against a band's own reading. */
+  shrink: number;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -292,12 +301,15 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       ratio_used: round4(s.comp.ratio),
       ratio_source: s.comp.category ?? 'house-fallback',
       ratio_peers: s.comp.peers,
+      ratio_raw: round4(s.comp.raw),
+      ratio_anchor: s.comp.anchor,
+      ratio_anchor_peers: s.comp.anchor_peers,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
       age_days: s.age,
     },
-    farm_steps: farmSteps(s.p, s.age).map(stepText),
+    farm_steps: farmSteps(s.p, s.age, s.implied, s.low, s.high).map(stepText),
   }));
 }
 
@@ -343,6 +355,8 @@ function gasFor(chain: string): string {
   if (chain === 'Ethereum') return 'about $6';
   if (chain === 'Solana') return 'under $0.05';
   if (chain === 'Base' || chain === 'Arbitrum' || chain === 'Optimism') return 'about $0.50';
+  if (chain === 'BNB Chain' || chain === 'BSC') return 'about $0.20';
+  if (chain === 'Tron') return 'about $1';
   return 'about $2';
 }
 
@@ -361,6 +375,22 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   if (c.includes('rwa')) return `Mint $${capital} of the protocol's yield asset through ${name} on ${chain} and hold it through one distribution.`;
   if (c.includes('insurance')) return `Buy $${capital} of cover from ${name} on ${chain}, keep the policy file, and renew it before it lapses.`;
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open through the next snapshot.`;
+}
+
+/** The weekly repeat, shaped by the category: the same kind of action a farmer does again here. */
+function weeklyFor(p: SnapshotProtocol, chain: string): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Each week on ${chain}: borrow a tenth more against the deposit, repay it the same day, and keep the health factor above 1.5 so both a borrow and a repay are counted.`;
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Each week on ${chain}: rebalance the range you added to, harvest the fees, and put half of them back in the same pool.`;
+  if (c.includes('bridge')) return `Each week on ${chain}: bridge one more small transfer and use it in the destination app, so the volume is not a round trip to nowhere.`;
+  if (c.includes('staking') || c.includes('restak')) return `Each week on ${chain}: restake the reward receipt and move the delegation to a second validator, so two validators record the position.`;
+  if (c.includes('perpetual') || c.includes('derivative')) return `Each week on ${chain}: close and reopen the hedge, so both the open and the close show on the account.`;
+  if (c.includes('prediction')) return `Each week on ${chain}: settle one position and place one new one in a market with a clear resolution date.`;
+  if (c.includes('curator') || c.includes('allocator')) return `Each week on ${chain}: deposit a little more into the vault and keep every receipt in the farming wallet.`;
+  if (c.includes('stable')) return `Each week on ${chain}: mint a little of the stable asset and repay it, a round trip that keeps both sides active.`;
+  if (c.includes('rwa')) return `Each week on ${chain}: hold through a distribution and collect the coupon into the same wallet.`;
+  if (c.includes('insurance')) return `Each week on ${chain}: renew the cover and keep the policy file with the wallet's log.`;
+  return `Each week on ${chain}: one deposit and one withdrawal above the protocol's minimum, so the activity is not a single transaction.`;
 }
 
 /** A protocol's TVL in a reader's short form: $2.75B, $940M, $12.4M. */
@@ -392,17 +422,20 @@ function growthText(change: number | null): string {
 
 /**
  * A protocol's farm plan: steps, each an action with a cost and a time. The plan is derived from the
- * protocol's own record (category, chains, TVL, age, seven-day change), never from a hand-written list
- * of names. A position is sized to the protocol's TVL, held longer when the protocol is young, and
- * halved when its TVL is falling fast.
+ * protocol's own record (category, chains, TVL, age, seven-day change) and the value the model gives it,
+ * never from a hand-written list of names. A position is sized to the protocol's TVL, held longer when the
+ * protocol is young, and halved when its TVL is falling fast; entry, weekly repeat, hold and exit each
+ * name the row's own figures.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
+export function farmSteps(p: SnapshotProtocol, age: number | null, implied: number, low: number, high: number): FarmStep[] {
   const chain = chainOf(p);
   const gas = gasFor(chain);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const falling = p.change_7d !== null && p.change_7d < -10;
+  const rising = p.change_7d !== null && p.change_7d > 10;
   const size = falling ? Math.max(25, Math.round(capital / 2)) : capital;
+  const stopTvl = shortUsd(Math.round(p.tvl_usd * 0.7));
   const steps: FarmStep[] = [
     {
       text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
@@ -410,24 +443,29 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '5 minutes',
     },
     {
-      text: actionFor(p, size, chain),
+      text: `${actionFor(p, size, chain)} The model values this row at ${shortUsd(implied)} implied (${shortUsd(low)} to ${shortUsd(high)}).`,
       cost: `$${size} of capital and ${gas} of gas`,
       time: '15 minutes to set up',
     },
     {
-      text: `Repeat one qualifying action each week on ${chain}: a deposit, a borrow, a swap, a liquidity add or a governance vote.`,
+      text: weeklyFor(p, chain),
       cost: `${gas} of gas a week`,
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position at least ${hold} days so the activity is counted in more than one snapshot.`,
+      text: `Hold the position at least ${hold} days so the activity is counted in more than one snapshot: the protocol is ${ageText(age)} old, so the window is ${hold < 45 ? 'short' : 'long'} enough to span two snapshot dates.`,
       cost: `the $${size} stays in the position`,
       time: `${hold} days`,
     },
     {
-      text: `Watch ${p.name}'s official site and social account for a points or token announcement: it holds ${shortUsd(p.tvl_usd)} of TVL, ${growthText(p.change_7d)}, and has run ${ageText(age)} with no token on record.`,
+      text: `Watch ${p.name}'s official site and social account for a points or token announcement: ${shortUsd(p.tvl_usd)} of TVL, ${growthText(p.change_7d)}, ${ageText(age)} with no token on record.`,
       cost: 'free to watch, and never share a seed phrase',
       time: '10 minutes a week',
+    },
+    {
+      text: `Set the exit before you enter: unwind if TVL falls under ${stopTvl} (30% below today's ${shortUsd(p.tvl_usd)}), if the 7d change stays under -10% for two weeks, or if the points program ends.`,
+      cost: `no extra capital; a few ${gas} transactions to unwind`,
+      time: '5 minutes to set, 10 minutes a week to check',
     },
   ];
   if (falling) {
@@ -436,9 +474,9 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       cost: 'no extra capital',
       time: '5 minutes to check',
     });
-  } else if (p.change_7d !== null && p.change_7d > 10) {
+  } else if (rising) {
     steps.push({
-      text: `TVL is up ${p.change_7d.toFixed(1)}% in seven days: enter with half of $${size} first and add the rest only after a week holds.`,
+      text: `TVL is up ${p.change_7d!.toFixed(1)}% in seven days: enter with half of $${size} first and add the rest only after a week holds.`,
       cost: `$${size} in two parts`,
       time: '2 weeks',
     });
@@ -450,7 +488,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '15 minutes when it opens',
     },
     {
-      text: `Write the wallet, the dates and every transaction in a farm log, and set an exit: unwind if TVL falls 30% from here or the points program ends.`,
+      text: `Write the wallet, the dates and every transaction in a farm log, and keep the log beside this row's band so you can tell a wide band (the category disagrees) from a narrow one (the peers agree).`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
@@ -494,6 +532,9 @@ export function radarRow(row: BoardRow, inWatchlist: boolean): RadarRow {
     ratio_used: row.model.ratio_used,
     ratio_source: row.model.ratio_source,
     ratio_peers: row.model.ratio_peers,
+    ratio_raw: row.model.ratio_raw,
+    ratio_anchor: row.model.ratio_anchor,
+    ratio_anchor_peers: row.model.ratio_anchor_peers,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     in_watchlist: inWatchlist,
@@ -522,6 +563,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     rows: board.map((r) => radarRow(r, snapshot.watchlist.includes(r.slug))),
     live,
     comps: comps.sort((a, b) => b.peers - a.peers),
+    shrink: SHRINK_PEERS,
   };
   return { board, radar };
 }

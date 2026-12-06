@@ -31,6 +31,7 @@
       <select id="f-cat" aria-label="Category"><option value="">All categories</option></select>
       <select id="f-chain" aria-label="Chain"><option value="">All chains</option></select>
       <label class="chk"><input type="checkbox" id="f-watch"> Watchlist only</label>
+      <button id="reset" class="reset" type="button" title="Clear search, filters and sort">Reset</button>
       <select id="f-sort" aria-label="Sort">
         <option value="rank">Sort: rank</option>
         <option value="name">Sort: name</option>
@@ -43,7 +44,7 @@
     </div>
 
     <div class="legend">
-      <b>Implied value</b> = TVL × the category's median market-cap/TVL among tokens already trading × 7-day growth × maturity.
+      <b>Implied value</b> = TVL × the category's median market-cap/TVL among tokens already trading, blended toward the whole live market by peer count × 7-day growth × maturity.
       The bar spans the category's 25th–75th percentile multiple; the small figure under each value is the multiple applied and its peer count.
     </div>
 
@@ -74,7 +75,7 @@
   </section>
 
   <section class="view" id="view-live">
-    <p class="lede">These protocols already have a token, so the board keeps them apart: a ranked row is never a traded asset. Their market cap against TVL is what sets each category's ratio.</p>
+    <p class="lede">These protocols already have a token, so the board keeps them apart: a ranked row is never a traded asset. Their market cap against TVL is what sets each category's ratio, and each band is that category's own median blended with the whole market's by peer count, so a thin category is never priced on three tokens alone.</p>
     <div class="bands" id="bands"></div>
     <table class="board">
       <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Cap / TVL</th><th class="num">7d</th></tr></thead>
