@@ -25,6 +25,11 @@ exchange is not a protocol multiple. Ratios above 50x are not comparable and set
 multiple. The fallback chain is exact category, then keyword family, then the size
 curve alone, then the house constant 0.25x, which the page states when it is used.
 
+The board ranks the watchlist and, below the floor, the pre-token protocols that are
+no one's wrapped, staked or bridged product: the early radar applies the watchlist's
+own product rule (its categories, a name saying wrapped or staked, an exchange's
+prefix), so a traded token is never ranked as one still to come.
+
 The size curve is the first lesson of the live set: a protocol with more TVL pays a
 lower multiple per dollar. The category offset is the second: above that curve, a
 lending protocol and a bridge are not priced the same. The offset is shrunk toward

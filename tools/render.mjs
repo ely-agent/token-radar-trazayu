@@ -164,6 +164,9 @@ for (const [index, shot] of SHOTS.entries()) {
   await send('Page.navigate', { url: `${origin}/dashboard/index.html?shot=${index}${shot.hash}` });
   await loaded;
   await evaluate('document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))');
+  // Freeze every animation at its first frame: the pulse dot is animated, and a screenshot taken
+  // mid-beat would differ run to run for no reason the dossier can explain.
+  const frozen = await evaluate('(() => { const list = document.getAnimations(); for (const a of list) { a.pause(); a.currentTime = 0; } return list.length; })()');
   await evaluate('window.scrollTo(0, 0); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
 
   const check = await evaluate(`(() => {
@@ -229,7 +232,7 @@ for (const [index, shot] of SHOTS.entries()) {
   writeFileSync(join(outDir, shot.name), bytes);
   const png = { w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) };
   process.stdout.write(
-    `render: ${shot.name} ${png.w}x${png.h} ${bytes.length} bytes | ${shot.what} | title ok, as_of ${check.as_of}, ${check.rows} rows, ${check.rows_in_viewport} in the viewport, count "${check.count}", selected "${check.selected}", row ${check.row_h}px, board top ${check.board_box ? check.board_box[1] : '–'}, equation ${check.equation_box ? check.equation_box[1] + '–' + check.equation_box[3] : '–'}, plan ${check.plan_steps_visible}/${check.plan_steps} steps in view, detail scroll ${JSON.stringify(check.detail_scroll)}, page ${check.doc_h}px | audit ${JSON.stringify(audit.counts)}, min contrast ${audit.min_contrast}\n`,
+    `render: ${shot.name} ${png.w}x${png.h} ${bytes.length} bytes | ${shot.what} | title ok, as_of ${check.as_of}, ${check.rows} rows, ${frozen} animations frozen, ${check.rows_in_viewport} in the viewport, count "${check.count}", selected "${check.selected}", row ${check.row_h}px, board top ${check.board_box ? check.board_box[1] : '–'}, equation ${check.equation_box ? check.equation_box[1] + '–' + check.equation_box[3] : '–'}, plan ${check.plan_steps_visible}/${check.plan_steps} steps in view, detail scroll ${JSON.stringify(check.detail_scroll)}, page ${check.doc_h}px | boxes ${JSON.stringify({ head: check.head_box, toolbar: check.toolbar_box, legend: check.legend_box, board: check.board_box })} | audit ${JSON.stringify(audit.counts)}, min contrast ${audit.min_contrast}\n`,
   );
   if (audit.contrast.length) process.stdout.write(`  low contrast: ${JSON.stringify(audit.contrast.slice(0, 6))}\n`);
   if (audit.clipped.length) process.stdout.write(`  clipped: ${JSON.stringify(audit.clipped.slice(0, 6))}\n`);

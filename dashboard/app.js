@@ -118,14 +118,22 @@
     );
   };
 
+  // Every column a reader can see is sortable, and each sorts by the figure it shows: the 7d change,
+  // the growth and maturity multipliers, the applied multiple, and the farm position. Each sorter
+  // reads low to high; state.dir (1 up, -1 down) picks the direction, so a header's arrow and the
+  // order it produces can never disagree.
   const sorters = {
     rank: (a, b) => a.rank - b.rank,
     name: (a, b) => a.name.localeCompare(b.name),
-    value: (a, b) => b.implied_value_usd - a.implied_value_usd,
-    tvl: (a, b) => b.tvl_usd - a.tvl_usd,
-    growth: (a, b) => (b.change_7d ?? -1e9) - (a.change_7d ?? -1e9),
+    value: (a, b) => a.implied_value_usd - b.implied_value_usd,
+    tvl: (a, b) => a.tvl_usd - b.tvl_usd,
+    change: (a, b) => (a.change_7d ?? -1e9) - (b.change_7d ?? -1e9),
+    multiple: (a, b) => a.ratio_used - b.ratio_used,
+    growth: (a, b) => a.growth_multiplier - b.growth_multiplier,
+    maturity: (a, b) => a.maturity_multiplier - b.maturity_multiplier,
     age: (a, b) => (a.age_days ?? 1e9) - (b.age_days ?? 1e9),
-    alloc: (a, b) => b.allocation_pct - a.allocation_pct,
+    alloc: (a, b) => a.allocation_pct - b.allocation_pct,
+    farm: (a, b) => a.plan.capital_usd - b.plan.capital_usd,
   };
 
   /** Mark the board's header cell that is sorting, with its direction. */
