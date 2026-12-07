@@ -185,6 +185,9 @@ for (const [index, shot] of SHOTS.entries()) {
       board_box: (() => { const b = document.querySelector('.tablewrap'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)); })(),
       detail_box: (() => { const b = document.querySelector('#view-detail .dgrid'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)); })(),
       detail_scroll: (() => { const b = document.querySelector('#view-detail'); return b ? [b.clientHeight, b.scrollHeight] : null; })(),
+      plan_steps: document.querySelectorAll('#view-detail .plan li').length,
+      plan_steps_visible: [...document.querySelectorAll('#view-detail .plan li')].filter((li) => { const r = li.getBoundingClientRect(); return r.top < window.innerHeight && r.bottom > 0; }).length,
+      equation_box: (() => { const b = document.querySelector('.equation'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)); })(),
       doc_h: document.documentElement.scrollHeight,
     };
   })()`);
@@ -226,7 +229,7 @@ for (const [index, shot] of SHOTS.entries()) {
   writeFileSync(join(outDir, shot.name), bytes);
   const png = { w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) };
   process.stdout.write(
-    `render: ${shot.name} ${png.w}x${png.h} ${bytes.length} bytes | ${shot.what} | title ok, as_of ${check.as_of}, ${check.rows} rows, ${check.rows_in_viewport} in the viewport, count "${check.count}", selected "${check.selected}", row ${check.row_h}px, board top ${check.board_box ? check.board_box[1] : '–'}, detail scroll ${JSON.stringify(check.detail_scroll)}, page ${check.doc_h}px | audit ${JSON.stringify(audit.counts)}, min contrast ${audit.min_contrast}\n`,
+    `render: ${shot.name} ${png.w}x${png.h} ${bytes.length} bytes | ${shot.what} | title ok, as_of ${check.as_of}, ${check.rows} rows, ${check.rows_in_viewport} in the viewport, count "${check.count}", selected "${check.selected}", row ${check.row_h}px, board top ${check.board_box ? check.board_box[1] : '–'}, equation ${check.equation_box ? check.equation_box[1] + '–' + check.equation_box[3] : '–'}, plan ${check.plan_steps_visible}/${check.plan_steps} steps in view, detail scroll ${JSON.stringify(check.detail_scroll)}, page ${check.doc_h}px | audit ${JSON.stringify(audit.counts)}, min contrast ${audit.min_contrast}\n`,
   );
   if (audit.contrast.length) process.stdout.write(`  low contrast: ${JSON.stringify(audit.contrast.slice(0, 6))}\n`);
   if (audit.clipped.length) process.stdout.write(`  clipped: ${JSON.stringify(audit.clipped.slice(0, 6))}\n`);

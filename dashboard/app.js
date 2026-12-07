@@ -125,8 +125,6 @@
     tvl: (a, b) => b.tvl_usd - a.tvl_usd,
     growth: (a, b) => (b.change_7d ?? -1e9) - (a.change_7d ?? -1e9),
     age: (a, b) => (a.age_days ?? 1e9) - (b.age_days ?? 1e9),
-    peers: (a, b) => b.ratio_peers - a.ratio_peers,
-    range: (a, b) => a.rank_high - a.rank_low - (b.rank_high - b.rank_low),
     alloc: (a, b) => b.allocation_pct - a.allocation_pct,
   };
 
@@ -163,8 +161,7 @@
   const compOf = (name) => (D.comps || []).find((c) => c.category === name) || null;
 
   function renderHead() {
-    $('ver').textContent = D.model_version || 'radar-5';
-    $('head-meta').innerHTML = `<span>snapshot <b>${esc(D.as_of)}</b></span><span>${D.board_size} ranked rows</span><span>${D.watchlist_size} on the watchlist</span><span>${D.early_size} early finds below the floor</span><span>${D.live_size} priced tokens kept apart</span><span>bankroll $10,000 split over every row</span>`;
+    $('ver').textContent = D.model_version || 'radar-6';
     const market = (D.comps || []).find((c) => c.category === 'all live tokens') || null;
     const covered = (D.rows || []).filter((r) => r.in_watchlist).length;
     $('stats').innerHTML = [
@@ -180,6 +177,25 @@
     $('foot').innerHTML = `<span>${esc(D.as_of)} snapshot · ${esc(D.source)}</span><span>Every figure derives from the sealed snapshot: TVL, 7d change, category and age. No protocol is named in the model.</span><span>Keys: / search · j/k move the selection · a header click sorts, a second click flips it.</span>`;
   }
 
+  /** The value model as one line of terms: the equation every row is an instance of. */
+  function renderEquation() {
+    const m = D.model;
+    $('equation').innerHTML =
+      `<span class="eqtag">implied value</span><span class="eqop">=</span>` +
+      `<span class="eqterm"><b>TVL</b><i>snapshot figure</i></span><span class="eqop">×</span>` +
+      `<span class="eqterm"><b>multiple</b><i>curve(TVL) × category offset, K=${D.shrink || 8}</i></span><span class="eqop">×</span>` +
+      `<span class="eqterm"><b>growth</b><i>1 + clamp(7d, ${m.growth_floor}, ${m.growth_cap})/100 × ${m.growth_weight}</i></span><span class="eqop">×</span>` +
+      `<span class="eqterm"><b>maturity</b><i>${m.maturity_floor} + min(age, ${m.maturity_days})/${m.maturity_days} × ${m.maturity_range}</i></span>` +
+      `<span class="eqnote">age = days since listing with no token on record · curve: log multiple = ${D.curve.intercept} ${D.curve.slope < 0 ? '−' : '+'} ${Math.abs(D.curve.slope)} × log TVL over ${D.curve.peers} live tokens</span>`;
+  }
+
+  /** The board's two populations, side by side: pre-token rows ranked, token-trading protocols kept apart. */
+  function renderSplit() {
+    $('splitbar').innerHTML =
+      `<button class="split on" data-view="radar"><b>Pre-token board</b><span>${D.board_size} ranked · ${D.watchlist_size} watchlist floor + ${D.early_size} early below the floor</span></button>` +
+      `<button class="split" data-view="live"><b>Already trading</b><span>${D.live_size} protocols with a token · kept apart, never ranked</span></button>`;
+  }
+
   // ---- board --------------------------------------------------------------------------------------
 
   function renderFilters() {
@@ -192,30 +208,25 @@
   function renderRows() {
     const rows = filtered();
     $('count').textContent = `${rows.length} of ${D.rows.length} rows`;
-    const max = Math.max(...rows.map((r) => r.implied_value_usd), 1);
     $('rows').innerHTML = rows
       .slice(0, shown)
       .map((r) => {
-        const w = Math.min(99, Math.max(2, Math.round((r.implied_value_usd / max) * 100)));
-        const lo = Math.min(98, Math.max(2, Math.round((r.implied_low_usd / max) * 100)));
-        const hi = Math.min(100, Math.max(lo + 2, Math.round((r.implied_high_usd / max) * 100)));
-        const [word] = conf(r.ratio_sd);
+        const plan = r.plan || {};
         return `<tr data-slug="${esc(r.slug)}" class="${selected === r.slug ? 'on' : ''}">
           <td class="num rank">${r.rank}<div class="sub">${r.rank_low}–${r.rank_high}</div></td>
-          <td><div class="pname">${esc(r.name)}${r.in_watchlist ? '<span class="tag">floor</span>' : ''}</div><div class="pcat">${esc(r.category || 'Unclassified')}</div></td>
-          <td class="chains">${(r.chains || []).slice(0, 2).map((c) => `<span class="chain">${esc(c)}</span>`).join('')}</td>
+          <td><div class="pname">${esc(r.name)}${r.in_watchlist ? '<span class="tag">floor</span>' : ''}</div><div class="pcat">${esc(r.category || 'Unclassified')}${(r.chains || []).length ? ` · ${esc(r.chains[0])}` : ''}</div></td>
           <td class="num">${usd(r.tvl_usd)}</td>
           <td class="num ${r.change_7d > 0 ? 'up' : r.change_7d < 0 ? 'down' : ''}">${pct(r.change_7d)}</td>
           <td class="num">${days(r.age_days)}</td>
-          <td class="num">${r.ratio_peers}</td>
-          <td class="num">${ratio(r.ratio_used)}<div class="sub">raw ${ratio(r.ratio_raw)}</div></td>
-          <td class="band-cell"><span class="track"><span class="band" style="left:${lo}%;width:${Math.max(2, hi - lo)}%"></span><span class="dot" style="left:${w}%"></span></span><span class="sub">${usd(r.implied_low_usd)}–${usd(r.implied_high_usd)}</span></td>
-          <td class="num strong">${usd(r.implied_value_usd)}</td>
-          <td class="num alloc"><span>${r.allocation_pct.toFixed(2)}%</span><div class="sub">${usd(r.allocation_usd)} → ${usd(r.ev_usd)}</div></td>
-          <td class="num"><span class="conf ${word}">${word}</span><div class="sub">sd ${r.ratio_sd.toFixed(2)}</div></td>
+          <td class="num">${ratio(r.ratio_used)}<div class="sub">${ratio(r.size_curve)} × ${Math.exp(r.category_offset).toFixed(2)} · sd ${r.ratio_sd.toFixed(2)}</div></td>
+          <td class="num">${r.growth_multiplier.toFixed(2)}</td>
+          <td class="num">${r.maturity_multiplier.toFixed(2)}</td>
+          <td class="num strong">${usd(r.implied_value_usd)}<div class="sub">${usd(r.implied_low_usd)}–${usd(r.implied_high_usd)}</div></td>
+          <td class="num alloc">${r.allocation_pct.toFixed(2)}%<div class="sub">${usd(r.allocation_usd)} → ${usd(r.ev_usd)}</div></td>
+          <td class="num">${usd(plan.capital_usd)}<div class="sub">${plan.hold_days}d · wk 10m</div></td>
         </tr>`;
       })
-      .join('') || '<tr class="nomatch"><td colspan="12">No protocol matches these filters. Clear the search box or the category, chain and confidence selects.</td></tr>';
+      .join('') || '<tr class="nomatch"><td colspan="11">No protocol matches these filters. Clear the search box or the category, chain and confidence selects.</td></tr>';
     $('more-wrap').style.display = rows.length > shown ? 'block' : 'none';
     $('more').textContent = `Show ${Math.min(PAGE, rows.length - shown)} more`;
   }
@@ -404,6 +415,17 @@
     writeHash();
   });
 
+  // The two-population bar switches the same views as the tabs.
+  $('splitbar').addEventListener('click', (e) => {
+    const b = e.target.closest('.split');
+    if (!b) return;
+    state.view = b.dataset.view;
+    for (const t of document.querySelectorAll('.tab')) t.classList.toggle('on', t.dataset.view === state.view);
+    for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === `view-${state.view}`);
+    for (const s of document.querySelectorAll('.split')) s.classList.toggle('on', s.dataset.view === state.view);
+    writeHash();
+  });
+
   document.addEventListener('keydown', (e) => {
     if (e.key === '/' && document.activeElement !== $('q')) { e.preventDefault(); $('q').focus(); return; }
     if (e.key !== 'j' && e.key !== 'k') return;
@@ -419,6 +441,8 @@
   window.addEventListener('hashchange', () => { readHash(); shown = PAGE; applyState(); });
 
   renderHead();
+  renderEquation();
+  renderSplit();
   renderFilters();
   renderLive();
   renderMethod();

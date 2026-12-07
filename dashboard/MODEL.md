@@ -31,6 +31,17 @@ lending protocol and a bridge are not priced the same. The offset is shrunk towa
 zero by peer count, so a category of three peers is mostly the curve and one of
 thirty is mostly itself.
 
+## Per row on the board
+
+The board is the equation, one row at a time, in column order: TVL, 7d change, age
+with no token, the applied multiple (with its two factors, `curve at this TVL x
+exp(offset)`, and the band's sd), the growth multiplier, the maturity multiplier, and
+the implied value they produce with its 50% band. A reader can multiply a row's own
+cells and land on the value beside them; nothing is hidden in a tooltip. The board
+also separates the two populations before any row is drawn: the pre-token rows that
+are ranked, and the protocols whose token already trades, kept apart on their own
+tab where their market cap over TVL is shown as the market's own value.
+
 ## Why robust
 
 The curve is fit by iteratively reweighted least squares with Huber weights
@@ -78,32 +89,15 @@ The fitted size curve and the two variance components are handed to the page, no
 retyped: `data.js` carries `curve` (intercept, slope, scale) and `prior` (tau, within),
 and the Model tab prints them. A reader can check any row's multiple against them.
 
-## Peer odds and token odds
+## Farm plans
 
-`peers above` is the share of a category's live tokens trading above the row's
-applied multiple. `token odds` is `(live + 0.5) / (live + pre-token + 1)` for the
-row's category: the smoothed share of that category's protocols that already record
-a token. Both are shown in the detail view; neither changes the implied value.
-
-## Farm allocation
-
-The board splits a notional $10,000 bankroll over every row:
-
-```
-weight = sqrt(implied) x tokenOdds / (1 + offsetSd)
-share  = weight / sum(weights)          (printed shares sum to 100.00%)
-```
-
-The square root keeps one huge row from taking the pool, the token odds discount a
-category where nearly everything already trades, and `offsetSd` discounts a multiple
-the peers disagree about. Each row's plan states its share, its dollars, and the model
-value of $1 farmed there, `(implied / TVL) x tokenOdds`, with the band's low and high
-from the same product at the band's edges. The board's Alloc column carries the share,
-the dollars and the model value of the share; the detail view adds the hold and both
-ends of the exit. The exit is set at both ends: take profit above the band's high held
-for two snapshots; unwind under 70% of today's TVL, below the band's low, or when the
-points program ends. Every plan is written by `farmSteps` from the row's own record, and
-the same `farmShape` call sizes the summary and the steps, so they cannot disagree.
+Every row's plan is generated from the protocol's own record: the action from its
+category and chain, the position from its TVL and the row's allocation, the hold from
+its age, and the gas from its main chain. Each step states its cost (`Cost:`) and time
+(`Time:`), a weekly repeat is included, and the exit is set at both ends: take profit
+above the band's high held for two snapshots; unwind under 70% of today's TVL, below
+the band's low, or when the points program ends. The board's Farm column shows the
+position, the hold and the weekly time; the detail view shows every step.
 
 ## Determinism and honesty
 

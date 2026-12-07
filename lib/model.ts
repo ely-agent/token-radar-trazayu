@@ -1,6 +1,6 @@
 // The token radar's model: one snapshot of the protocol universe in, one ranked board out.
 //
-// radar-5: the value model reads each protocol's category band off the snapshot's own live tokens
+// radar-6: the value model reads each protocol's category band off the snapshot's own live tokens
 // (lib/comp.ts) as a Huber location of log(mcap/TVL), shrinks a thin band toward the whole live market
 // by peer count (K=8), and carries the posterior spread of that location: the 50% band, the confidence
 // word and an 80% rank range from seeded bootstrap draws. The house constant is only the stated
@@ -74,7 +74,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL: every rankable one, capped. */
 export const EARLY_ROWS = 400;
