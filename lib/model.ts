@@ -1,11 +1,11 @@
 // The token radar's model: one snapshot of the protocol universe in, one ranked board out.
 //
-// radar-4: the value model reads each protocol's category band off the snapshot's own live tokens
+// radar-5: the value model reads each protocol's category band off the snapshot's own live tokens
 // (lib/comp.ts) as a Huber location of log(mcap/TVL), shrinks a thin band toward the whole live market
 // by peer count (K=8), and carries the posterior spread of that location: the 50% band, the confidence
 // word and an 80% rank range from seeded bootstrap draws. The house constant is only the stated
 // fallback where the snapshot has no live market at all. Each row's farm plan also states its pro-rata
-// share of a $1,000 bankroll, the model value of $1 farmed there, and both ends of its exit.
+// share of a $10,000 bankroll, the model value of $1 farmed there, and both ends of its exit.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and may add
 // pre-token protocols below the watchlist floor: the early rows the radar exists to find. A protocol is
@@ -74,7 +74,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL: every rankable one, capped. */
 export const EARLY_ROWS = 400;
@@ -87,6 +87,22 @@ export interface FarmStep {
   text: string;
   cost: string;
   time: string;
+}
+
+/** The plan in one object: every figure a reader needs before entering, and both ends of the exit. */
+export interface FarmPlan {
+  /** The entry action, with the position size it names. */
+  action: string;
+  /** The position the plan enters, in dollars: the row's allocation, halved when TVL is falling fast. */
+  capital_usd: number;
+  /** Days to hold so the activity spans more than one snapshot. */
+  hold_days: number;
+  /** Take profit when the implied value holds above this for two snapshots. */
+  take_profit_usd: number;
+  /** Unwind when the implied value closes under this: the band's low. */
+  unwind_usd: number;
+  /** Unwind when the protocol's TVL falls under this: 30% below today's. */
+  stop_tvl_usd: number;
 }
 
 /** One row of board.json: the ranked board's row. */
@@ -113,12 +129,14 @@ export interface BoardRow {
   /** The share of the category's live peers above this row's multiple, and of its protocols that trade. */
   odds_up: number;
   odds_token: number;
-  /** This row's pro-rata share of a $1,000 farm bankroll, and the model's expected value of it. */
+  /** This row's pro-rata share of a $10,000 farm bankroll, and the model's expected value of it. */
   allocation_pct: number;
   allocation_usd: number;
   ev_usd: number;
   ev_low_usd: number;
   ev_high_usd: number;
+  /** The plan in one object: the action, the allocation, the model value, the hold and both exits. */
+  plan: FarmPlan;
   model: {
     base_multiple: number;
     ratio_used: number;
@@ -174,6 +192,8 @@ export interface RadarRow {
   ev_usd: number;
   ev_low_usd: number;
   ev_high_usd: number;
+  /** The plan in one object, so the page never re-derives what board.json carries. */
+  plan: FarmPlan;
   growth_multiplier: number;
   maturity_multiplier: number;
   in_watchlist: boolean;
@@ -206,6 +226,10 @@ export interface RadarData {
   rows: RadarRow[];
   live: LiveRow[];
   comps: CategoryComp[];
+  /** The size curve the multiples are read off: log multiple = intercept + slope x log TVL. */
+  curve: { intercept: number; slope: number; scale: number; peers: number };
+  /** The two variance components the posterior band is built from. */
+  prior: { tau: number; within: number };
   /** Peers of weight the market median keeps against a band's own reading. */
   shrink: number;
   /** The leave-one-out evidence for the estimator, measured on this snapshot. */
@@ -450,6 +474,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       ev_usd: 0,
       ev_low_usd: 0,
       ev_high_usd: 0,
+      plan: { action: '', capital_usd: 0, hold_days: 0, take_profit_usd: 0, unwind_usd: 0, stop_tvl_usd: 0 },
       model: {
         base_multiple: model.base_multiple,
         ratio_used: round4(s.comp.ratio),
@@ -472,7 +497,17 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   });
   allocate(rows);
   for (const row of rows) {
-    row.farm_steps = farmSteps(index.get(row.slug)!, row.age_days, row.implied_value_usd, row.implied_low_usd, row.implied_high_usd, {
+    const protocol = index.get(row.slug)!;
+    const shape = farmShape(protocol, row.age_days, row.allocation_usd);
+    row.plan = {
+      action: shape.action,
+      capital_usd: shape.capital_usd,
+      hold_days: shape.hold_days,
+      take_profit_usd: row.implied_high_usd,
+      unwind_usd: row.implied_low_usd,
+      stop_tvl_usd: shape.stop_tvl_usd,
+    };
+    row.farm_steps = farmSteps(protocol, row.age_days, row.implied_value_usd, row.implied_low_usd, row.implied_high_usd, {
       rank: row.rank,
       rankLow: row.rank_low,
       rankHigh: row.rank_high,
@@ -554,6 +589,15 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   if (c.includes('stable')) return `Mint or deposit $${capital} of the stable asset through ${name} on ${chain} and hold it through one full interest cycle.`;
   if (c.includes('rwa')) return `Mint $${capital} of the protocol's yield asset through ${name} on ${chain} and hold it through one distribution.`;
   if (c.includes('insurance')) return `Buy $${capital} of cover from ${name} on ${chain}, keep the policy file, and renew it before it lapses.`;
+  if (c.includes('payments')) return `Route $${capital} of USDC through ${name} on ${chain}, keep the receipt, and settle one payout to your own wallet.`;
+  if (c.includes('chain') && !c.includes('cross')) return `Bridge $${capital} into ${name} on ${chain}, swap once in its native DEX, and keep half the balance in one of its lending markets: a chain counts the addresses that use it.`;
+  if (c.includes('basis')) return `Deposit $${capital} of USDC as margin on ${name}, open the basis trade it runs (long spot, short perp) at its minimum size, and hold through one funding interval.`;
+  if (c.includes('liquidity manager')) return `Deposit $${capital} into ${name}'s managed range on ${chain}, keep the receipt, and let the manager rebalance it.`;
+  if (c.includes('cedefi')) return `Supply $${capital} of USDC to ${name} on ${chain} through its CeDeFi app, keep the receipt, and claim the points it records.`;
+  if (c.includes('farm')) return `Stake $${capital} into ${name}'s farm on ${chain}, keep the LP receipt, and claim the rewards weekly.`;
+  if (c.includes('anchor btc') || c.includes('decentralized btc')) return `Mint $${capital} of the BTC-backed asset through ${name} on ${chain}, hold it through one epoch, and repay from the same wallet.`;
+  if (c.includes('crypto card')) return `Open ${name}'s account, deposit $${capital} of USDC as collateral, and make one card spend: the issuer counts both the collateral and the spend.`;
+  if (c.includes('governance')) return `Lock $${capital} of the governance asset in ${name}, vote once, and keep the lock through one epoch.`;
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open through the next snapshot.`;
 }
 
@@ -570,6 +614,15 @@ function weeklyFor(p: SnapshotProtocol, chain: string): string {
   if (c.includes('stable')) return `Each week on ${chain}: mint a little of the stable asset and repay it, a round trip that keeps both sides active.`;
   if (c.includes('rwa')) return `Each week on ${chain}: hold through a distribution and collect the coupon into the same wallet.`;
   if (c.includes('insurance')) return `Each week on ${chain}: renew the cover and keep the policy file with the wallet's log.`;
+  if (c.includes('payments')) return `Each week on ${chain}: settle one more payout and keep the receipt with the wallet's log.`;
+  if (c.includes('chain') && !c.includes('cross')) return `Each week on ${chain}: one swap and one bridge into the chain, so both directions show on the account.`;
+  if (c.includes('basis')) return `Each week: roll the basis at expiry, keep the notional, and post the margin again.`;
+  if (c.includes('liquidity manager')) return `Each week: check the managed range and add a little when the manager rebalances it.`;
+  if (c.includes('cedefi')) return `Each week: claim the points and deposit a little more through the same app.`;
+  if (c.includes('farm')) return `Each week: harvest the rewards and restake them in the same farm.`;
+  if (c.includes('anchor btc') || c.includes('decentralized btc')) return `Each week: check the collateral ratio and repay a little of the minted balance.`;
+  if (c.includes('crypto card')) return `Each month: one spend and one repayment, keeping the collateral above the minimum.`;
+  if (c.includes('governance')) return `Each week: vote on one proposal and keep the lock in place.`;
   return `Each week on ${chain}: one deposit and one withdrawal above the protocol's minimum, so the activity is not a single transaction.`;
 }
 
@@ -620,22 +673,46 @@ export interface FarmContext {
   multipleHigh: number;
 }
 
+/** The shape of a plan before its steps are written: the position, the hold and the exit levels. */
+export interface FarmShape {
+  action: string;
+  capital_usd: number;
+  hold_days: number;
+  stop_tvl_usd: number;
+}
+
+/**
+ * The plan's shape from the protocol's own record: the action sized to the row's allocation (halved
+ * when TVL is falling fast), the hold from its age, and the stop from its TVL. One function, so the
+ * page's summary and the plan's steps can never disagree.
+ */
+export function farmShape(p: SnapshotProtocol, age: number | null, allocationUsd: number): FarmShape {
+  const base = allocationUsd > 0 ? allocationUsd : capitalFor(p);
+  const size = p.change_7d !== null && p.change_7d < -10 ? Math.max(10, Math.round(base / 2)) : base;
+  return {
+    action: actionFor(p, size, chainOf(p)),
+    capital_usd: size,
+    hold_days: holdDaysFor(age),
+    stop_tvl_usd: Math.round(p.tvl_usd * 0.7),
+  };
+}
+
 /**
  * A protocol's farm plan: steps, each an action with a cost and a time. The plan is derived from the
  * protocol's own record (category, chains, TVL, age, seven-day change) and the value the model gives it,
  * never from a hand-written list of names. A position is sized to the protocol's TVL, held longer when the
  * protocol is young, and halved when its TVL is falling fast; the allocation is the row's pro-rata share
- * of a $1,000 bankroll, and entry, weekly repeat, hold and exit each name the row's own figures.
+ * of a $10,000 bankroll, and entry, weekly repeat, hold and exit each name the row's own figures.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null, implied: number, low: number, high: number, ctx: FarmContext): FarmStep[] {
   const chain = chainOf(p);
   const gas = gasFor(chain);
-  const hold = holdDaysFor(age);
+  const shape = farmShape(p, age, ctx.allocationUsd);
+  const hold = shape.hold_days;
   const falling = p.change_7d !== null && p.change_7d < -10;
   const rising = p.change_7d !== null && p.change_7d > 10;
-  const base = ctx.allocationUsd > 0 ? ctx.allocationUsd : capitalFor(p);
-  const size = falling ? Math.max(10, Math.round(base / 2)) : base;
-  const stopTvl = shortUsd(Math.round(p.tvl_usd * 0.7));
+  const size = shape.capital_usd;
+  const stopTvl = shortUsd(shape.stop_tvl_usd);
   const peerPct = Math.round(ctx.oddsUp * 100);
   const tokenPct = Math.round(ctx.oddsToken * 100);
   const steps: FarmStep[] = [
@@ -645,7 +722,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, implied: numb
       time: '5 minutes',
     },
     {
-      text: `${actionFor(p, size, chain)} The model values this row at ${shortUsd(implied)} (band ${shortUsd(low)} to ${shortUsd(high)}), rank ${ctx.rank} with an 80% range of ${ctx.rankLow} to ${ctx.rankHigh}.`,
+      text: `${shape.action} The model values this row at ${shortUsd(implied)} (band ${shortUsd(low)} to ${shortUsd(high)}), rank ${ctx.rank} with an 80% range of ${ctx.rankLow} to ${ctx.rankHigh}.`,
       cost: `$${size} of capital and ${gas} of gas`,
       time: '15 minutes to set up',
     },
@@ -759,6 +836,7 @@ export function radarRow(row: BoardRow, inWatchlist: boolean): RadarRow {
     ev_usd: row.ev_usd,
     ev_low_usd: row.ev_low_usd,
     ev_high_usd: row.ev_high_usd,
+    plan: row.plan,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     in_watchlist: inWatchlist,
@@ -787,6 +865,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     rows: board.map((r) => radarRow(r, snapshot.watchlist.includes(r.slug))),
     live,
     comps: comps.sort((a, b) => b.peers - a.peers),
+    curve: { intercept: round4(table.prior.curve.intercept), slope: round4(table.prior.curve.slope), scale: round4(table.prior.curve.scale), peers: table.global ? table.global.peers : 0 },
+    prior: { tau: round4(table.prior.tau), within: round4(table.prior.within) },
     shrink: SHRINK_PEERS,
     calibration: calibration(snapshot, table.prior),
   };

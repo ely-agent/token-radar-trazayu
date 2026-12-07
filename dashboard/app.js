@@ -163,16 +163,17 @@
   const compOf = (name) => (D.comps || []).find((c) => c.category === name) || null;
 
   function renderHead() {
-    $('ver').textContent = D.model_version || 'radar-4';
+    $('ver').textContent = D.model_version || 'radar-5';
     $('head-meta').innerHTML = `<span>snapshot <b>${esc(D.as_of)}</b></span><span>${D.board_size} ranked rows</span><span>${D.watchlist_size} on the watchlist</span><span>${D.early_size} early finds below the floor</span><span>${D.live_size} priced tokens kept apart</span><span>bankroll $10,000 split over every row</span>`;
-    const tight = (D.rows || []).filter((r) => r.ratio_sd <= 0.4).length;
+    const market = (D.comps || []).find((c) => c.category === 'all live tokens') || null;
+    const covered = (D.rows || []).filter((r) => r.in_watchlist).length;
     $('stats').innerHTML = [
-      ['Watchlist coverage', `${D.watchlist_size}/${D.watchlist_size}`, 'every floor protocol ranked'],
+      ['Watchlist coverage', `${covered}/${D.watchlist_size}`, covered === D.watchlist_size ? 'every floor protocol ranked' : 'a floor protocol is missing'],
       ['Board size', String(D.board_size), `${D.watchlist_size} watchlist + ${D.early_size} early`],
-      ['Category bands', String((D.comps || []).length), 'read off live tokens'],
+      ['Category bands', String((D.comps || []).length), `read off ${market ? market.peers : D.live_size} comparable live tokens`],
       ['Held-out error', D.calibration ? D.calibration.shrunk_mae.toFixed(2) : '–', D.calibration ? `${D.calibration.n} tokens · plain median ${D.calibration.category_mae} · band covers ${Math.round(D.calibration.band_cover * 100)}%` : 'leave-one-out'],
       ['Top implied value', usd(D.rows[0] ? D.rows[0].implied_value_usd : 0), D.rows[0] ? D.rows[0].name : '–'],
-      ['Model', D.model_version || 'radar-4', `Huber median, K=${D.shrink || 8}`],
+      ['Market median', market ? ratio(market.median) : '–', market ? `${market.peers} live tokens · p25 ${ratio(market.p25)} – p75 ${ratio(market.p75)}` : 'no live market'],
     ]
       .map(([k, v, s]) => `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`)
       .join('');
@@ -210,10 +211,11 @@
           <td class="num">${ratio(r.ratio_used)}<div class="sub">raw ${ratio(r.ratio_raw)}</div></td>
           <td class="band-cell"><span class="track"><span class="band" style="left:${lo}%;width:${Math.max(2, hi - lo)}%"></span><span class="dot" style="left:${w}%"></span></span><span class="sub">${usd(r.implied_low_usd)}–${usd(r.implied_high_usd)}</span></td>
           <td class="num strong">${usd(r.implied_value_usd)}</td>
+          <td class="num alloc"><span>${r.allocation_pct.toFixed(2)}%</span><div class="sub">${usd(r.allocation_usd)} → ${usd(r.ev_usd)}</div></td>
           <td class="num"><span class="conf ${word}">${word}</span><div class="sub">sd ${r.ratio_sd.toFixed(2)}</div></td>
         </tr>`;
       })
-      .join('') || '<tr class="nomatch"><td colspan="11">No protocol matches these filters. Clear the search box or the category, chain and confidence selects.</td></tr>';
+      .join('') || '<tr class="nomatch"><td colspan="12">No protocol matches these filters. Clear the search box or the category, chain and confidence selects.</td></tr>';
     $('more-wrap').style.display = rows.length > shown ? 'block' : 'none';
     $('more').textContent = `Show ${Math.min(PAGE, rows.length - shown)} more`;
   }
@@ -252,27 +254,38 @@
             <div class="calc-row sub"><span>band half-width: offset sd ${r.ratio_sd.toFixed(2)} + token spread ${r.ratio_scale.toFixed(2)}, 50% interval</span><b>${ratio(r.implied_low_usd / r.tvl_usd)}–${ratio(r.implied_high_usd / r.tvl_usd)}</b></div>
             <div class="calc-row"><span>7d growth ${pct(r.change_7d)} ×0.5, clamped</span><b>${ratio(r.growth_multiplier)}</b></div>
             <div class="calc-row"><span>Maturity, age ${days(r.age_days)}</span><b>${ratio(r.maturity_multiplier)}</b></div>
-            <div class="calc-row total"><span>Implied value</span><b>${usd(r.implied_value_usd)}</b></div>
+            <div class="calc-row total"><span>TVL ${usd(r.tvl_usd)} × multiple ${ratio(r.ratio_used)} × growth ${ratio(r.growth_multiplier)} × maturity ${ratio(r.maturity_multiplier)}</span><b>= ${usd(r.implied_value_usd)}</b></div>
           </div>
 
           <div class="facts">
             <div class="fact"><div class="k">Confidence</div><div class="v">${word}</div><div class="s">${esc(why)} · sd ${r.ratio_sd.toFixed(2)}</div></div>
             <div class="fact"><div class="k">Peers above</div><div class="v">${peersAbove}%</div><div class="s">of ${r.ratio_peers} live peers trade above this multiple</div></div>
             <div class="fact"><div class="k">Token odds</div><div class="v">${tokenOdds}%</div><div class="s">of this category's protocols already trade</div></div>
-            <div class="fact"><div class="k">Farm allocation</div><div class="v">${r.allocation_pct}%</div><div class="s">$${r.allocation_usd} of $10,000 · value $1 → $${(r.ev_usd / Math.max(1, r.allocation_usd)).toFixed(3)}</div></div>
+            <div class="fact"><div class="k">Farm allocation</div><div class="v">${r.allocation_pct.toFixed(2)}%</div><div class="s">${usd(r.allocation_usd)} of $10,000 · model value $1 → $${(r.implied_value_usd / r.tvl_usd * r.odds_token).toFixed(3)}</div></div>
+            <div class="fact"><div class="k">Model value</div><div class="v">${usd(r.ev_usd)}</div><div class="s">band ${usd(r.ev_low_usd)} – ${usd(r.ev_high_usd)} · $ of the share × (implied / TVL) × token odds</div></div>
+            <div class="fact"><div class="k">Hold</div><div class="v">${r.plan.hold_days} days</div><div class="s">position ${usd(r.plan.capital_usd)} · long enough to span two snapshots</div></div>
+          </div>
+          <div class="exit">
+            <div class="etitle">Exit, both ends set before entry</div>
+            <div class="egrid">
+              <div><span class="ek">Take profit</span><b>${usd(r.plan.take_profit_usd)}</b><span class="es">implied value holds above this for two snapshots</span></div>
+              <div><span class="ek">Unwind: band low</span><b>${usd(r.plan.unwind_usd)}</b><span class="es">implied value closes under it</span></div>
+              <div><span class="ek">Unwind: TVL stop</span><b>${usd(r.plan.stop_tvl_usd)}</b><span class="es">30% under today's ${usd(r.tvl_usd)}</span></div>
+            </div>
           </div>
 
           ${comp ? `<div class="comps">
-            <div class="ctitle">Where the multiple comes from: ${esc(comp.category)} (${comp.peers} live tokens, offset ${comp.offset >= 0 ? '+' : ''}${comp.offset.toFixed(2)} log over the curve, median ${ratio(comp.median)}, band ${ratio(comp.p25)}–${ratio(comp.p75)}, sd ${comp.sd.toFixed(2)})</div>
+            <div class="ctitle">Where the multiple comes from: ${esc(comp.category)} (${comp.peers} live tokens, offset ${comp.offset >= 0 ? '+' : ''}${comp.offset.toFixed(2)} log over the curve, median ${ratio(comp.median)}, band p25–p75 ${ratio(comp.p25)}–${ratio(comp.p75)}, offset sd ${comp.sd.toFixed(2)}, band sd ${comp.band_sd.toFixed(2)}, anchored on ${esc(comp.anchor)})</div>
             <table class="mini"><thead><tr><th>Live peer</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Cap / TVL</th></tr></thead><tbody>
-            ${comp.examples.map((e) => `<tr><td>${esc(e.name)}</td><td class="num">${usd(e.tvl_usd)}</td><td class="num">${usd(e.mcap_usd)}</td><td class="num">${ratio(e.ratio)}</td></tr>`).join('')}
+            ${comp.examples.slice(0, 3).map((e) => `<tr><td>${esc(e.name)}</td><td class="num">${usd(e.tvl_usd)}</td><td class="num">${usd(e.mcap_usd)}</td><td class="num">${ratio(e.ratio)}</td></tr>`).join('')}
             </tbody></table></div>`
           : `<div class="note">No category has three live peers here, so this row uses the house fallback of ${ratio(D.model.base_multiple)}. It is stated, never hidden.</div>`}
+          <div class="prov">Provenance: TVL ${usd(r.tvl_usd)}, 7d ${pct(r.change_7d)}, age ${days(r.age_days)}, category ${esc(r.category || 'none')}, band from ${r.ratio_peers} live peers via ${esc(r.ratio_source)}; every figure comes from the sealed snapshot's fields, no name is special-cased.</div>
         </div>
 
         <div class="dcol">
           <div class="plan">
-            <div class="ctitle">Farm plan: ${steps.length} steps, each with its cost and time</div>
+            <div class="ctitle">Farm plan: ${steps.length} steps, each with its cost and time · ${r.allocation_pct.toFixed(2)}% of the bankroll</div>
             <ol>${steps.map((s) => `<li><div class="step">${esc(s.step)}</div><div class="meta"><span>${esc(s.cost)}</span><span>${esc(s.time)}</span></div></li>`).join('')}</ol>
           </div>
         </div>
@@ -285,7 +298,7 @@
     const bands = (D.comps || []).slice(0, 12);
     const maxRatio = Math.max(...bands.map((b) => b.p75), 1);
     $('bands').innerHTML = bands
-      .map((b) => `<div class="bandrow" title="${esc(b.category)}: ${b.peers} peers read ${ratio(b.raw_median)}, blended with ${esc(b.anchor)} at ${ratio(b.anchor_median)} (K=${D.shrink || 8})"><span class="bname">${esc(b.category)}</span><span class="btrack"><span class="bfill" style="width:${Math.round((b.median / maxRatio) * 100)}%"></span></span><span class="bval">${ratio(b.median)}</span><span class="bpeer">${b.peers} peers · sd ${b.sd.toFixed(2)} · raw ${ratio(b.raw_median)}</span></div>`)
+      .map((b) => `<div class="bandrow" title="${esc(b.category)}: ${b.peers} peers read ${ratio(b.raw_median)}, blended with ${esc(b.anchor)} at ${ratio(b.anchor_median)} (K=${D.shrink || 8})"><span class="bname">${esc(b.category)}</span><span class="btrack"><span class="bfill" style="width:${Math.round((b.median / maxRatio) * 100)}%"></span></span><span class="bval">${ratio(b.median)}</span><span class="bpeer">${b.peers} peers · p25–p75 ${ratio(b.p25)}–${ratio(b.p75)} · sd ${b.sd.toFixed(2)} · raw ${ratio(b.raw_median)}</span></div>`)
       .join('');
     $('live-rows').innerHTML = (D.live || [])
       .map((l) => {
@@ -312,10 +325,22 @@
         <div class="dim">token odds = (live + 0.5) / (live + pre-token + 1) in the protocol's category: the share that already records a token, smoothed</div>
         <div class="dim">farm weight = sqrt( implied ) × token odds / (1 + band sd), normalised over every row to a $10,000 bankroll</div>
       </div>
+      <h3>The curve and its variance, read off this snapshot</h3>
+      <div class="formula">
+        <div>log multiple = ${D.curve.intercept} ${D.curve.slope < 0 ? '−' : '+'} ${Math.abs(D.curve.slope)} × log(TVL): the size curve, fitted on ${D.curve.peers} comparable live tokens</div>
+        <div class="dim">curve scale = ${D.curve.scale} (Huber residual spread) · tau = ${D.prior.tau} (spread of category offsets around zero) · within = ${D.prior.within} (spread of peers inside a category)</div>
+        <div class="dim">posterior sd = sqrt( 1 / (peers / within² + 1 / tau²) ) · band = exp( multiple ± 0.6745 × sqrt(sd² + curve scale²) ) · rank range = 10th–90th percentile of 160 seeded draws at sd</div>
+      </div>
+      <h3>The calibration table</h3>
+      ${D.calibration ? `<table class="calib"><thead><tr><th>Estimator</th><th class="num">Mean |log| error</th><th>What it assumes</th></tr></thead><tbody>
+        <tr><td>Flat market location</td><td class="num">${D.calibration.market_mae}</td><td>every protocol pays the market's median multiple</td></tr>
+        <tr><td>Plain category median</td><td class="num">${D.calibration.category_mae}</td><td>the category's own peers, nothing about size</td></tr>
+        <tr><td>Size curve</td><td class="num">${D.calibration.curve_mae}</td><td>TVL alone sets the multiple</td></tr>
+        <tr class="best"><td>Size curve + shrunk offset</td><td class="num">${D.calibration.shrunk_mae}</td><td>what the radar uses: size, then the category, blended by peer count</td></tr>
+        </tbody></table>
+        <p>${D.calibration.n} live tokens held out one at a time and predicted from the rest. Lower is better; the 50% band covers ${Math.round(D.calibration.band_cover * 100)}% of them, near the half an honest 50% band should cover. Every number is recomputed on each run from the sealed snapshot, never typed in.</p>` : ''}
       <h3>Why a size curve and a shrunk offset</h3>
-      <p>A single multiple for every protocol claims a lending market and a prediction market are worth the same per dollar of deposits. They are not: the snapshot's own live tokens show what each category pays. It also claims a $2B protocol and a $20M one are worth the same per dollar of TVL, and they are not: the market pays far less per dollar at the top. So the multiple is a robust size curve first (a Huber regression, where one token trading at 400× is pulled in rather than trusted), then a category offset above it, blended toward zero by peer count: with K=${D.shrink || 8}, three peers keep less than a third of their own offset and thirty keep most of it.</p>
-      ${D.calibration ? `<h3>The evidence for it, measured here</h3>
-      <p>Each live token is held out and predicted from the rest, ${D.calibration.n} times: the flat market location errs ${D.calibration.market_mae} in |log|, the plain category median ${D.calibration.category_mae}, the size curve ${D.calibration.curve_mae}, and the curve with its shrunk offset ${D.calibration.shrunk_mae}. Lower is better, and the 50% band covers ${Math.round(D.calibration.band_cover * 100)}% of the held-out tokens: a band near 50% is honest, far below it is too narrow, far above it too wide.</p>` : ''}
+      <p>The market does not pay the same multiple per dollar at every size: the curve falls as TVL rises, and a category's own tokens sit above or below it. The multiple is therefore the curve at this TVL times the category's offset, and the offset is shrunk toward zero by peer count (K=${D.shrink || 8}): three peers keep less than a third of their own reading, thirty keep most of it. A token trading at 400× is pulled toward the line by the Huber fit, not trusted as one.</p>
       <h3>How sure the band is</h3>
       <p>The posterior sd has two ingredients, both measured from this snapshot: how much peers inside one category disagree (within), and how much categories disagree with each other (tau). A band of thirty agreeing peers is tight; a band of three is wide, and the page says so on every row and in every detail view. The 80% rank range comes from redrawing each band at its posterior sd, 160 times, with a fixed seed: a row whose range is 1–6 could be first, a row whose range is 40–44 is settled. Rows in one category move together, as they should, since they share one multiple.</p>
       <h3>The farm allocation</h3>

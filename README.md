@@ -37,7 +37,9 @@ The Model tab reports the leave-one-out evidence for the estimator, recomputed o
 
 ## What the board carries
 
-Every watchlist protocol (the floor) plus every rankable pre-token protocol below it: 226 rows on this snapshot, each with its band, rank range, peer odds, token odds and a farm plan. A plan's allocation is the row's pro-rata share of a $10,000 bankroll over every row, `sqrt(implied) × tokenOdds / (1 + sd)` normalised. The plan states the model value of $1 farmed there with the band's low and high. The hold comes from the protocol's age, the gas from its main chain, the entry and weekly repeat from its category, and the exit is set at both ends: profit above the band's high, unwind under 70% of today's TVL, below the band's low, or when the points program ends. Every step states its cost and its time.
+Every watchlist protocol (the floor) plus every rankable pre-token protocol below it: 226 rows on this snapshot, each with its band, rank range, peer odds, token odds, its pro-rata allocation and a farm plan. A plan's allocation is the row's share of a $10,000 bankroll over every row, `sqrt(implied) × tokenOdds / (1 + sd)` normalised, and the board's Alloc column shows the share, the dollars and the model value of that share. The detail view adds the hold, both ends of the exit and the provenance of every figure: take profit above the band's high, unwind under 70% of today's TVL, below the band's low, or when the points program ends. The hold comes from the protocol's age, the gas from its main chain, the entry and weekly repeat from its category, and every step states its cost and its time.
+
+The Model tab prints the fitted size curve (`intercept + slope × log TVL`), its Huber scale, the two variance components, the market's median multiple with its p25–p75 band, and the calibration table, all read from `data.js` on this snapshot.
 
 ---
 

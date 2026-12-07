@@ -12,7 +12,7 @@
     <div class="brand">
       <span class="pulse" aria-hidden="true"></span>
       <h1>Token launch radar</h1>
-      <span class="ver" id="ver">radar-4</span>
+      <span class="ver" id="ver">radar-5</span>
     </div>
     <p class="sub">Every pre-token protocol in the sealed snapshot, ranked by what its launch would be worth, with the band that value carries, the odds its peers give it, and the steps to farm it. A protocol's token is not predicted: its value is the entry's claim.</p>
     <div class="head-meta" id="head-meta"></div>
@@ -54,8 +54,10 @@
     </div>
 
     <div class="legend">
-      <b>Implied value</b> = TVL × the category multiple × 7-day growth × maturity. The multiple is a robust <b>size curve</b> (Huber fit of live market-cap/TVL on log TVL) plus the category's <b>offset</b> above it, shrunk toward zero by peer count (K=8).
-      <b>Band</b> is the 50% interval, from the offset's posterior sd and the peers' own spread. <b>Range</b> under the rank is the 80% rank range over 160 seeded bootstrap draws. <b>Conf.</b> reads the offset's log sd.
+      <span class="lchip"><b>Implied value</b> TVL × multiple × 7-day growth × maturity</span>
+      <span class="lchip"><b>Multiple</b> robust size curve × the category's offset above it, shrunk by peer count (K=8)</span>
+      <span class="lchip"><b>Band</b> 50% interval · <b>Range</b> 80% rank range from 160 seeded draws · <b>Conf.</b> reads the offset's sd</span>
+      <span class="lchip"><b>Alloc</b> pro-rata share of a $10,000 farm bankroll, and the model value of that share</span>
     </div>
 
     <div class="tablewrap">
@@ -72,6 +74,7 @@
             <th class="num" data-sort="value">Multiple</th>
             <th>Band</th>
             <th class="num" data-sort="value">Implied value</th>
+            <th class="num" data-sort="alloc">Alloc</th>
             <th class="num" data-sort="range">Conf.</th>
           </tr>
         </thead>

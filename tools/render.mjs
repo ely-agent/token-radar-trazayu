@@ -35,7 +35,14 @@ mkdirSync(outDir, { recursive: true });
 // hand-in does not carry.
 const meta = JSON.parse(readFileSync(join(dir, 'data.js'), 'utf8').replace(/^window\.RADAR=/, '').replace(/;\s*$/, ''));
 const top = meta.rows[0];
-const detail = meta.rows.find((r) => r.in_watchlist && r.ratio_peers >= 5 && r.ratio_peers <= 8 && r.allocation_pct > 1) ?? meta.rows.find((r) => r.in_watchlist && r.ratio_peers >= 3 && r.allocation_pct > 1) ?? meta.rows.find((r) => r.slug !== top.slug) ?? top;
+const exactBand = (r) => !r.ratio_source.endsWith(' family') && r.ratio_source !== 'all live tokens' && r.ratio_source !== 'house-fallback';
+const detail =
+  meta.rows.find((r) => r.in_watchlist && exactBand(r) && r.ratio_peers >= 5 && r.allocation_pct >= 0.5) ??
+  meta.rows.find((r) => r.in_watchlist && r.ratio_peers >= 5 && r.allocation_pct >= 1) ??
+  meta.rows.find((r) => r.in_watchlist && r.ratio_peers >= 5) ??
+  meta.rows.find((r) => r.in_watchlist && r.allocation_pct > 1) ??
+  meta.rows.find((r) => r.slug !== top.slug) ??
+  top;
 const catCount = new Map();
 for (const r of meta.rows) if (r.category) catCount.set(r.category, (catCount.get(r.category) ?? 0) + 1);
 const filterCat = [...catCount.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] ?? '';
@@ -167,6 +174,7 @@ for (const [index, shot] of SHOTS.entries()) {
       rows: D && D.rows.length,
       board_size: D && D.board_size,
       visible_rows: document.querySelectorAll('#rows tr').length,
+      rows_in_viewport: [...document.querySelectorAll('#rows tr')].filter((tr) => { const r = tr.getBoundingClientRect(); return r.top < window.innerHeight && r.bottom > 0; }).length,
       selected: document.querySelector('#view-detail h2') ? document.querySelector('#view-detail h2').textContent : null,
       count: document.querySelector('#count') ? document.querySelector('#count').textContent : null,
       overflow_x: document.documentElement.scrollWidth - window.innerWidth,
@@ -218,7 +226,7 @@ for (const [index, shot] of SHOTS.entries()) {
   writeFileSync(join(outDir, shot.name), bytes);
   const png = { w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) };
   process.stdout.write(
-    `render: ${shot.name} ${png.w}x${png.h} ${bytes.length} bytes | ${shot.what} | title ok, as_of ${check.as_of}, ${check.rows} rows, ${check.visible_rows} in view, count "${check.count}", selected "${check.selected}", row ${check.row_h}px, detail scroll ${JSON.stringify(check.detail_scroll)}, page ${check.doc_h}px | audit ${JSON.stringify(audit.counts)}, min contrast ${audit.min_contrast}\n`,
+    `render: ${shot.name} ${png.w}x${png.h} ${bytes.length} bytes | ${shot.what} | title ok, as_of ${check.as_of}, ${check.rows} rows, ${check.rows_in_viewport} in the viewport, count "${check.count}", selected "${check.selected}", row ${check.row_h}px, board top ${check.board_box ? check.board_box[1] : '–'}, detail scroll ${JSON.stringify(check.detail_scroll)}, page ${check.doc_h}px | audit ${JSON.stringify(audit.counts)}, min contrast ${audit.min_contrast}\n`,
   );
   if (audit.contrast.length) process.stdout.write(`  low contrast: ${JSON.stringify(audit.contrast.slice(0, 6))}\n`);
   if (audit.clipped.length) process.stdout.write(`  clipped: ${JSON.stringify(audit.clipped.slice(0, 6))}\n`);

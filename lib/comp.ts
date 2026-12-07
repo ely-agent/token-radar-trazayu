@@ -1,4 +1,4 @@
-// Peer-comparable valuation for the token radar (model radar-4).
+// Peer-comparable valuation for the token radar (model radar-5).
 //
 // The multiple a protocol's token would trade at is read off the snapshot's own live tokens, in two
 // parts: a robust size curve, and a shrunk category offset above it.

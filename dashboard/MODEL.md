@@ -74,6 +74,10 @@ fixed seed: each band's offset is redrawn at `sd`, the board is re-sorted, and t
 together, since they share one offset; the curve does not move, so a rank range is
 narrower than a value band, as it should be.
 
+The fitted size curve and the two variance components are handed to the page, not
+retyped: `data.js` carries `curve` (intercept, slope, scale) and `prior` (tau, within),
+and the Model tab prints them. A reader can check any row's multiple against them.
+
 ## Peer odds and token odds
 
 `peers above` is the share of a category's live tokens trading above the row's
@@ -92,11 +96,14 @@ share  = weight / sum(weights)          (printed shares sum to 100.00%)
 
 The square root keeps one huge row from taking the pool, the token odds discount a
 category where nearly everything already trades, and `offsetSd` discounts a multiple
-the peers disagree about. Each plan states its share, its dollars, and the model
+the peers disagree about. Each row's plan states its share, its dollars, and the model
 value of $1 farmed there, `(implied / TVL) x tokenOdds`, with the band's low and high
-from the same product at the band's edges. The exit is set at both ends: take profit
-above the band's high held for two snapshots; unwind under 70% of today's TVL, below
-the band's low, or when the points program ends.
+from the same product at the band's edges. The board's Alloc column carries the share,
+the dollars and the model value of the share; the detail view adds the hold and both
+ends of the exit. The exit is set at both ends: take profit above the band's high held
+for two snapshots; unwind under 70% of today's TVL, below the band's low, or when the
+points program ends. Every plan is written by `farmSteps` from the row's own record, and
+the same `farmShape` call sizes the summary and the steps, so they cannot disagree.
 
 ## Determinism and honesty
 
