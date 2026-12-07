@@ -134,10 +134,6 @@ html, body {
 .nomatch td { color: var(--dim); padding: 22px 12px; text-align: center; }
 .count { margin-left: auto; font: 13px var(--mono); color: var(--dim-2); }
 
-.legend { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0 0 4px; color: var(--dim-2); font-size: 12.5px; line-height: 1.4; }
-.legend b { color: var(--dim); font-weight: 600; }
-.lchip { flex: 0 1 auto; }
-
 /* board */
 
 .tablewrap { border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; background: var(--panel); }
