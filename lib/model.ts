@@ -103,6 +103,10 @@ export interface FarmPlan {
   unwind_usd: number;
   /** Unwind when the protocol's TVL falls under this: 30% below today's. */
   stop_tvl_usd: number;
+  /** The gas one transaction on the protocol's main chain costs, in dollars: the plan's cost figure. */
+  gas_usd: number;
+  /** Minutes the weekly repeat takes: the plan's time figure. */
+  weekly_minutes: number;
 }
 
 /** One row of board.json: the ranked board's row. */
@@ -223,6 +227,8 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
+  /** Every protocol the sealed snapshot carries, watchlist or not. */
+  universe_size: number;
   rows: RadarRow[];
   live: LiveRow[];
   comps: CategoryComp[];
@@ -493,7 +499,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       ev_usd: 0,
       ev_low_usd: 0,
       ev_high_usd: 0,
-      plan: { action: '', capital_usd: 0, hold_days: 0, take_profit_usd: 0, unwind_usd: 0, stop_tvl_usd: 0 },
+      plan: { action: '', capital_usd: 0, hold_days: 0, take_profit_usd: 0, unwind_usd: 0, stop_tvl_usd: 0, gas_usd: 0, weekly_minutes: 0 },
       model: {
         base_multiple: model.base_multiple,
         ratio_used: round4(s.comp.ratio),
@@ -525,6 +531,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       take_profit_usd: row.implied_high_usd,
       unwind_usd: row.implied_low_usd,
       stop_tvl_usd: shape.stop_tvl_usd,
+      gas_usd: shape.gas_usd,
+      weekly_minutes: shape.weekly_minutes,
     };
     row.farm_steps = farmSteps(protocol, row.age_days, row.implied_value_usd, row.implied_low_usd, row.implied_high_usd, {
       rank: row.rank,
@@ -592,6 +600,16 @@ function gasFor(chain: string): string {
   if (chain === 'BNB Chain' || chain === 'BSC') return 'about $0.20';
   if (chain === 'Tron') return 'about $1';
   return 'about $2';
+}
+
+/** The same gas figure as a number, so the board's farm column and the plan's text can never disagree. */
+function gasUsdFor(chain: string): number {
+  if (chain === 'Ethereum') return 6;
+  if (chain === 'Solana') return 0.05;
+  if (chain === 'Base' || chain === 'Arbitrum' || chain === 'Optimism') return 0.5;
+  if (chain === 'BNB Chain' || chain === 'BSC') return 0.2;
+  if (chain === 'Tron') return 1;
+  return 2;
 }
 
 /** The category's one action, in the words a farmer can follow. */
@@ -698,6 +716,8 @@ export interface FarmShape {
   capital_usd: number;
   hold_days: number;
   stop_tvl_usd: number;
+  gas_usd: number;
+  weekly_minutes: number;
 }
 
 /**
@@ -713,6 +733,8 @@ export function farmShape(p: SnapshotProtocol, age: number | null, allocationUsd
     capital_usd: size,
     hold_days: holdDaysFor(age),
     stop_tvl_usd: Math.round(p.tvl_usd * 0.7),
+    gas_usd: gasUsdFor(chainOf(p)),
+    weekly_minutes: 10,
   };
 }
 
@@ -881,6 +903,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: live.length,
+    universe_size: snapshot.protocols.length,
     rows: board.map((r) => radarRow(r, snapshot.watchlist.includes(r.slug))),
     live,
     comps: comps.sort((a, b) => b.peers - a.peers),

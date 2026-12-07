@@ -15,7 +15,8 @@
       <span class="ver" id="ver">radar-6</span>
     </div>
     <p class="sub">Every pre-token protocol in the sealed snapshot ranked by implied value, each row's inputs beside it: TVL, 7d growth, age with no token, category multiple. A token is not predicted; a value is this entry's claim.</p>
-    <div class="stats" id="stats"></div>
+    <div class="hero" id="hero"></div>
+    <div class="meta" id="meta"></div>
   </header>
 
   <div class="equation" id="equation" aria-label="The value model, term by term"></div>
@@ -30,6 +31,7 @@
   <section class="view on" id="view-radar">
     <div class="splitbar" id="splitbar"></div>
     <div class="toolbar">
+      <span class="tlabel">Filter</span>
       <input id="q" type="search" placeholder="Search protocol, category or chain" autocomplete="off" aria-label="Search">
       <select id="f-cat" aria-label="Category"><option value="">All categories</option></select>
       <select id="f-chain" aria-label="Chain"><option value="">All chains</option></select>
@@ -41,6 +43,7 @@
       </select>
       <label class="chk"><input type="checkbox" id="f-watch"> Watchlist only</label>
       <button id="reset" class="reset" type="button" title="Clear search, filters and sort">Reset</button>
+      <span class="tlabel">Sort</span>
       <select id="f-sort" aria-label="Sort">
         <option value="rank">Sort: rank</option>
         <option value="name">Sort: name</option>
@@ -54,13 +57,14 @@
         <option value="alloc">Sort: farm allocation</option>
         <option value="farm">Sort: farm position</option>
       </select>
+      <span class="sortdir" id="sortdir" title="Sort direction: click a header or the sort select to flip">↓</span>
       <span class="count" id="count"></span>
     </div>
 
     <div class="legend">
-      <span class="lchip"><b>Each row is the equation</b> TVL × multiple × growth × maturity = implied value</span>
-      <span class="lchip"><b>Multiple</b> curve(TVL) × category offset, shrunk K=8 (sub-line: the two factors) · <b>Growth</b> 1 + clamp(7d, −60, 120)/100 × 0.5 · <b>Maturity</b> 0.6 + min(age, 1095)/1095 × 0.4</span>
-      <span class="lchip"><b>Alloc</b> share of a $10,000 bankroll, and its model value · <b>Farm</b> position, hold, weekly time</span>
+      <span class="lchip"><b>Each row</b> TVL × multiple × growth × maturity = implied value</span>
+      <span class="lchip"><b>Multiple</b> curve(TVL) × category offset, K=8 · <b>Growth</b> 1 + clamp(7d, −60, 120)/100 × 0.5 · <b>Maturity</b> 0.6 + min(age, 1095)/1095 × 0.4</span>
+      <span class="lchip"><b>Alloc</b> share of $10k and its model value · <b>Farm</b> $ · hold · weekly cost</span>
     </div>
 
     <div class="tablewrap">
@@ -69,15 +73,13 @@
           <tr>
             <th class="num" data-sort="rank">#</th>
             <th data-sort="name">Protocol</th>
-            <th class="num" data-sort="tvl">TVL</th>
-            <th class="num" data-sort="change">7d</th>
-            <th class="num" data-sort="age">Age · no token</th>
-            <th class="num" data-sort="multiple">Multiple</th>
-            <th class="num" data-sort="growth">Growth</th>
-            <th class="num" data-sort="maturity">Maturity</th>
-            <th class="num" data-sort="value">= Implied value</th>
-            <th class="num" data-sort="alloc">Alloc</th>
-            <th class="num" data-sort="farm">Farm · hold</th>
+            <th class="num" data-sort="tvl">TVL <span class="op">×</span><div class="hsub">snapshot · 7d below</div></th>
+            <th class="num" data-sort="multiple">Multiple <span class="op">×</span><div class="hsub">curve × category</div></th>
+            <th class="num" data-sort="growth">Growth <span class="op">×</span><div class="hsub">from 7d change</div></th>
+            <th class="num" data-sort="maturity">Maturity <span class="op">=</span><div class="hsub">from age, no token</div></th>
+            <th class="num" data-sort="value">Implied value<div class="hsub">the product, with its band</div></th>
+            <th class="num" data-sort="alloc">Alloc<div class="hsub">$ of $10k · model value</div></th>
+            <th class="num" data-sort="farm">Farm plan<div class="hsub">$ · hold · weekly</div></th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
